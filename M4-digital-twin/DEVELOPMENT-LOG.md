@@ -1,0 +1,20 @@
+# Modül 4 geliştirme günlüğü
+
+Her çalışma için tarih, değişiklik, gerekçe, doğrulama ve açık kalan noktaları ekleyin. Commit oluşturulunca ilgili kimliği kaydedin.
+
+## 29 Kasım 2026
+
+### Kamera kaydı oynatma
+
+- **Değişiklik:** M3 kamera kaydı ve normalize M4 örnekleri için yerel panel, bina görünümü, grafikler ve tepe/RMS hesabı eklendi.
+- **Gerekçe:** Bağımsız M4 demosunda dosyadan ölçüm yüklemeyi ve işaret kaybını göstermek.
+- **Doğrulama:** Dört otomatik test geçti. Tarayıcıda dosya seçme provası açık.
+- **Commit:** `fa3388b` (`STRATA`).
+
+### Sentetik kayıt etiketi
+
+- **Değişiklik:** Normalize dosyadaki tüm ölçüm örnekleri sentetikse panel durum satırında “Sentetik normalize M4 kaydı” gösteriliyor. Sentetik kayıttan oynatılan örneklerde de etiket korunuyor. Karışık dosya genel etiketle gösteriliyor.
+- **Gerekçe:** Demoda hazır örnek dosyanın kaynağını, özellikle tekrar oynatma sırasında, ekranda açıkça belirtmek.
+- **Doğrulama:** `node --test M4-digital-twin/tests/recording.test.cjs` ile beş test geçti. Yeni test sentetik arşiv, tekrar oynatma ve karışık kaynak durumunu kontrol ediyor.
+- **Açık:** Tarayıcıda `examples/normalized_mock.jsonl` dosyasını seçip durum satırındaki etiketi doğrula.
+- **Commit:** `fix(m4): label synthetic recordings in playback`.

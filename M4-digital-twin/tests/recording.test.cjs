@@ -53,3 +53,16 @@ test('the repository normalized fixture includes camera and roof IMU samples', (
   assert.equal(trial.invalid, 3);
   assert.equal(lastAt(trial.series[4], 100), 0.2);
 });
+
+test('synthetic origin is visible for normalized files and their replays', () => {
+  const text = readFileSync(path.join(root, 'examples/normalized_mock.jsonl'), 'utf8');
+  assert.equal(importRecording(text).label, 'Sentetik normalize M4 kaydı');
+
+  const sample = JSON.parse(text.split('\n')[0]);
+  const replay = { ...sample, origin: 'replay', recorded_origin: 'synthetic' };
+  assert.equal(importRecording(JSON.stringify(replay)).label, 'Sentetik normalize M4 kaydı');
+
+  const live = { ...sample, origin: 'live' };
+  const mixed = [replay, live].map(record => JSON.stringify(record)).join('\n');
+  assert.equal(importRecording(mixed).label, 'Normalize M4 kaydı');
+});

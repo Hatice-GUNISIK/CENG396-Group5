@@ -89,7 +89,14 @@ function summarize(series) {
 function importRecording(text) {
   const records = parseJSONL(text);
   const frames = records.filter(record => record?.type === 'measurement' && Array.isArray(record.markers));
-  if (!frames.length) return {records, label: 'Normalize M4 kaydı'};
+  if (!frames.length) {
+    const samples = records.filter(record => record?.type === 'sample');
+    const synthetic = samples.length > 0 && samples.every(sample =>
+      sample.origin === 'synthetic' ||
+      (sample.origin === 'replay' && sample.recorded_origin === 'synthetic')
+    );
+    return {records, label: synthetic ? 'Sentetik normalize M4 kaydı' : 'Normalize M4 kaydı'};
+  }
   if (records.some(record => record?.type === 'sample')) {
     throw new Error('M3 kamera çerçevelerini ve normalize M4 örneklerini ayrı yükleyin.');
   }
