@@ -1,7 +1,7 @@
 # Module 4 - Digital Twin & Analytics
 
 **Owners:** Semih Çakır and Enes Taha Kılıç
-**Status:** design and synthetic integration fixtures; no live dashboard yet.
+**Status:** local recording playback dashboard, design documents, and synthetic integration fixtures.
 **Design baseline:** 5 November 2026.
 
 Module 4 receives measurements and control status, aligns their time references,
@@ -57,3 +57,13 @@ python3 M4-digital-twin/tools/replay.py M4-digital-twin/examples/normalized_mock
 Frontend framework, 3D library and deployment mode remain open decisions. Python
 is the proposed adapter/replay environment because M3 proposes Python; this does
 not require a particular frontend framework or transport.
+
+## Local playback dashboard
+
+Open `M4-digital-twin/dashboard/index.html` in a browser. The built-in demonstration uses synthetic measurements. Use **JSONL aç** to load `examples/cv_mock.jsonl` for a camera-only trial or `examples/normalized_mock.jsonl` for camera and illustrative roof acceleration. The six-frame example lasts 0.5 seconds. Move the timeline to 100, 400, and 500 ms to verify that Floor 3 reads 8 mm, is unavailable, and returns to 8 mm. The camera-only trial uses its own clock and contains no acceleration samples.
+
+Run the data tests from the repository root with Node.js:
+
+```sh
+node --test M4-digital-twin/tests/recording.test.cjs
+```
