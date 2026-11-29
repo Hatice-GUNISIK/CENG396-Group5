@@ -18,3 +18,9 @@ Her çalışma için tarih, değişiklik, gerekçe, doğrulama ve açık kalan n
 - **Doğrulama:** `node --test M4-digital-twin/tests/recording.test.cjs` ile beş test geçti. Yeni test sentetik arşiv, tekrar oynatma ve karışık kaynak durumunu kontrol ediyor.
 - **Açık:** Tarayıcıda `examples/normalized_mock.jsonl` dosyasını seçip durum satırındaki etiketi doğrula.
 - **Commit:** `fix(m4): label synthetic recordings in playback`.
+
+### Tarayıcı provası
+
+- **Gerekçe:** Otomatik testlerin yanında dosya seçiciden panel durum satırına kadar demo akışını doğrulamak.
+- **Doğrulama:** Yerel HTTP sunucusundan panel açıldı. Tarayıcıda `examples/normalized_mock.jsonl` seçildi. Durum satırı “Sentetik normalize M4 kaydı · 3 geçersiz · 0 senkron dışı · 0 veri olmayan kanal” gösterdi. Beş otomatik test de geçti.
+- **Açık:** Ayrı kamera dosyasını seçip zaman çubuğunda 100, 400 ve 500 ms noktalarını sunum bilgisayarında prova et.
