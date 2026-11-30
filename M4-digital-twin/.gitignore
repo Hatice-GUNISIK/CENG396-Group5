@@ -1,0 +1,6 @@
+# Module 4 local artifacts only
+__pycache__/
+*.pyc
+.pytest_cache/
+# trial recordings default to ~/strata-trials, but never commit them if they land here
+trial_*/

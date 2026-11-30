@@ -1,12 +1,209 @@
 # Module 4 - Digital Twin & Analytics
 
 **Owners:** Semih Çakır and Enes Taha Kılıç
-**Status:** local recording playback dashboard, design documents, and synthetic integration fixtures.
-**Design baseline:** 5 November 2026.
+**Status:** runnable local dashboard with three modes: mock simulation, replay and
+live. Live mode reads Module 3 today; Module 1 and Module 2 formats are not agreed
+yet. No physical measurement is claimed anywhere.
+
+Turkish quick guides: [KULLANIM.md](KULLANIM.md) (how to run and use it) and
+[YAPILACAKLAR.md](YAPILACAKLAR.md) (open items and what we need from M1-M3).
+**Design baseline:** 5 November 2026 planning package; implementation started
+25 November 2026.
 
 Module 4 receives measurements and control status, aligns their time references,
-updates a measurement-driven structural visualization, and presents plots and trial
-metrics. It does not read raw camera images, calibrate IMUs, or close the motor loop.
+updates a measurement-driven structural visualization, and presents plots and
+trial metrics. It does not read raw camera images, calibrate IMUs, or close the
+motor loop.
+
+> **This dashboard issues no motor or safety command.** The control badge shows
+> the state the configured source reports, read-only. A physical ON/OFF interface
+> needs an explicitly agreed safe command contract from Module 1.
+
+## Run it
+
+Python 3.10+ and the standard library. No `pip install`, no `npm install`, no
+internet, no cloud account.
+
+```sh
+# from this directory (M4-digital-twin/)
+python3 -m app
+# then open http://127.0.0.1:8765
+```
+
+```sh
+python3 -m app --control off --amplitude 14        # mock M1 reports control OFF
+python3 -m app --waveform square --frequency 0.4   # a different test input
+python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
+python3 -m app --replay examples/cv_mock.jsonl     # replay the M3-shaped fixture
+python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
+python3 -m app --port 9000 --trial-root ~/strata-trials --verbose
+python3 -m app --config my-config.json
+python3 -m app --live --m3 127.0.0.1:5003           # read the real camera stream
+```
+
+The waveform, amplitude, frequency, mock controller gain and latency, and six
+faults can also be switched from the dashboard while it runs. Space pauses and
+resumes the simulation or a replay; F toggles presentation mode.
+
+Run the independent test suite and write the acceptance report:
+
+```sh
+python3 tools/run_verification.py                    # 18 scenarios + the OFF/ON pair
+python3 tools/run_verification.py --list             # what each scenario does
+python3 tools/run_verification.py --scenario S11 --verbose
+python3 tools/run_verification.py --out ~/strata-trials/verification --json
+```
+
+Run the unit tests:
+
+```sh
+python3 -m unittest discover -s tests -t . -v        # 134 tests
+```
+
+Generate a longer synthetic fixture (the committed ones are only 0-500 ms):
+
+```sh
+python3 tools/make_fixture.py --seconds 30 --control off --loss-start 12 --out /tmp/off.jsonl
+python3 tools/make_fixture.py --seconds 30 --control on  --loss-start 12 --out /tmp/on.jsonl
+python3 -m app --replay /tmp/on.jsonl
+```
+
+The original stdout replay utility is unchanged and still available:
+
+```sh
+python3 tools/replay.py examples/cv_mock.jsonl --speed 2
+```
+
+## What the dashboard does today
+
+| Area | State |
+|---|---|
+| Measured 2D front view | Fixed table, base, derived stage (`xs = xb + xr`), floors 1-3 from M3 channels; unavailable targets drawn dashed and labelled, never interpolated into fiction |
+| Displacement chart | mm, signed, per-channel; `stage_relative_x` drawn dashed because it is a different reference frame; invalid samples become gaps |
+| Acceleration chart | m/s², configured sensors only |
+| Source health | waiting / live / stale / disconnected per source, with accepted, rejected, duplicate and invalid-measurement counters, and whether the stream is clock-mapped |
+| Provenance | `SIMULATED` / `REPLAY` badge always visible; a replayed recording keeps `recorded_origin`; a non-live origin shows a standing warning banner |
+| Trial lifecycle | start/stop recording into a unique directory; raw, normalized, events and summary written separately |
+| Metrics | peak \|x\| and time-weighted RMS with gap-aware coverage and an acceptance threshold |
+| OFF/ON comparison | mock mode: every frame is computed with the stabilizer OFF and ON from the same base sample and streamed with the live data, so the comparison stops when the stream stops; per-floor sliding-window and whole-run reduction, with the closed-form prediction labelled as a formula. Recorded trials: `reduction_pct` with base-input context and comparability warnings |
+| Export | long-form CSV plus a human-readable HTML report |
+| Live adapters | NDJSON over TCP with reconnect; M3 normalizer done and tested; M1 and M2 connected but logged raw until their formats are agreed (see `INTEGRATION.md`, `contracts/M2_IMU_DIRECTIVE.md`) |
+
+## Independent testing
+
+The course asks each module to work and be judged on its own. Module 4 can be,
+because it never needs a sensor to be exercised: it needs an input whose correct
+answer is already known.
+
+`tools/run_verification.py` drives 18 scenarios plus an OFF/ON pair through the
+same ingestion, normalization, clock-mapping, buffering, deduplication and
+metric code the live dashboard uses, then compares each result with an
+expectation stated before the run. Where the waveform has a closed-form peak or
+RMS, that expectation is the mathematical value, so a passing check means the
+arithmetic agrees with mathematics rather than with itself.
+
+| Input | Closed form | Exercises |
+|---|---|---|
+| no motion (0 mm) | peak 0, RMS 0 | a valid zero is a measurement, not missing data |
+| constant offset | peak \|c\|, RMS \|c\| | the simplest non-trivial case |
+| sine | peak A, RMS A/√2 | the reference case |
+| square | peak A, RMS A | hard reversals; saturates the generated IMU channel |
+| triangle, sawtooth | peak A, RMS A/√3 | piecewise-linear content |
+| two tones | RMS √((A₁²+A₂²)/2) | superposition |
+| frequency sweep | peak A | behaviour across a band, no dropped samples |
+| step | peak A, RMS A√((T−t₀)/T) | transient handling |
+| short pulse | peak A, RMS A√(w/T) | a large peak with a small RMS |
+| deterministic noise | — | reproducibility across runs |
+
+Faults are injected separately from the waveform, so any input can be run with
+any failure: roof marker lost, CV reference lost, IMU feed dropped, IMU
+saturated, duplicate frames, frames out of order, and a stream with no approved
+clock map. Each has an expected handling behaviour, not just an expected number.
+
+The report lands as `verification/verification-report.md` and `.html`, with a
+per-check expected-vs-measured table, the closed-form formulas used, and an
+honest coverage map of the verification plan: which items the suite settles,
+which are partial, and which cannot be answered until the real producers exist.
+
+## Layout
+
+```text
+M4-digital-twin/
+  app/
+    __main__.py          CLI entry point (python3 -m app)
+    config.py            F01 configuration validation
+    waveforms.py         deterministic test inputs with closed-form peak/RMS
+    faults.py            injectable failures, independent of the waveform
+    scenarios.py         the independent test suite and its expectations
+    model.py             F05/F06 normalized Sample and Event types
+    clockmap.py          F07 source clock -> trial time
+    health.py            F08 stream health states
+    buffers.py           F09 bounded per-channel buffers and deduplication
+    metrics.py           F15 peak, time-weighted RMS, coverage
+    compare.py           F16 OFF/ON comparison and comparability warnings
+    recorder.py          F13/F14/F17/F18 trial recording and export
+    pipeline.py          F03/F04/F10/F19 ingestion orchestration
+    server.py            local HTTP + Server-Sent Events
+    pacing.py            pausable playback clock (Space)
+    ab.py                OFF/ON model prediction and the scripted A/B run
+    transport.py         NDJSON over TCP client for live producers
+    adapters/            base, cv (M3 records), synthetic, replay, live
+    web/                 index.html, app.js, style.css
+  contracts/
+    normalized-sample.schema.json   internal numeric sample (unchanged)
+    event.schema.json               internal event record (new)
+    M2_IMU_DIRECTIVE.md             output contract sent to Module 2
+  examples/              synthetic fixtures (unchanged)
+  tools/
+    replay.py            original stdout replay CLI (unchanged)
+    make_fixture.py      longer synthetic fixture generator
+    run_verification.py  runs the suite and writes the acceptance report
+  tests/                 134 tests, standard library only
+  INTEGRATION.md         assumptions, open contract decisions, verification status
+  KULLANIM.md            how to run and use the dashboard (Turkish)
+  YAPILACAKLAR.md        open items and what we need from other modules (Turkish)
+```
+
+## Implementation choices and why
+
+- **Standard library only, no build step.** The planning package proposed
+  React + Vite + Recharts with a FastAPI service. That stack is fine, but it
+  needs `npm install` and `pip install` on the demonstration laptop, which is a
+  real risk for an offline demo on a deadline. The dashboard is therefore one
+  static page plus a stdlib HTTP server. The normalized payloads and the data
+  contract are unchanged, so swapping the frontend for React + Recharts later
+  touches only `app/web/`.
+- **Server-Sent Events instead of WebSocket.** Push-based, no polling, and the
+  standard library can serve it. The transport is isolated in `server.py`; a
+  WebSocket or TCP transport can reuse the same payloads.
+- **Mock data travels the production path.** The synthetic generator emits
+  records shaped like M3's proposed measurement record and an illustrative
+  M1/M2 record, and they pass through the same validation, normalization, clock
+  mapping, buffering and recording code a live adapter will use. There is no
+  special-case mock route into the UI.
+
+## Honesty rules the code enforces
+
+These are tested, not just documented:
+
+- A missing or invalid reading is `null` with `valid=false`; it is never zero,
+  never the last known value presented as current, and never a chart point.
+- A valid `0.0` is a measurement and stays distinct from missing.
+- A lost CV reference invalidates every CV displacement, not only the occluded
+  marker.
+- An unmapped stream carries `trial_t_ms=null`, `clock_map_id=null`,
+  `synchronized=false` and cannot enter cross-source analysis.
+- A replayed synthetic recording keeps `recorded_origin=synthetic`, so it can
+  never be presented as measured data.
+- Duplicate `(source, trial_id, sequence, channel)` is counted once; a late
+  sample does not rewind the live view.
+- RMS is unavailable - not weak, not NaN - when coverage falls below the
+  configured threshold or no eligible pair exists.
+- `reduction_pct` is unavailable when the OFF metric is zero or below the agreed
+  noise threshold, and a negative value (worse under control) is shown as is.
+- `UNKNOWN` control mode is never treated as `OFF`.
+- A recording failure marks the trial incomplete and stays visible to the
+  operator even if visualization continues.
 
 ## Planning package
 
@@ -16,10 +213,6 @@ metrics. It does not read raw camera images, calibrate IMUs, or close the motor 
 - [Independent verification plan](../docs/Digital%20Twin%20%26%20Analytics/Verification_Plan.md)
 - [Internal sample schema](contracts/normalized-sample.schema.json)
 - [Synthetic records](examples/README.md)
-
-These files propose the implementation. They do not demonstrate working hardware,
-live synchronization, a finished user interface, or achieved measurement accuracy.
-The Module 3 PDF is an existing proposal, not a finalized shared contract.
 
 ## Inputs and outputs
 
@@ -32,38 +225,17 @@ The Module 3 PDF is an existing proposal, not a finalized shared contract.
 
 Outputs: live structure view, synchronized plots, stream-quality indicators,
 per-trial peak/RMS metrics, OFF/ON comparison, and exported data/report files.
-The first implementation may use a 2D front view; 3D is optional and does not add
-measurement dimensions that the one-axis experiment does not supply.
 
-## Included runnable utility
+## Next
 
-`tools/replay.py` validates basic fixture ordering and emits a JSONL file to stdout
-at its recorded pace. It is a local replay utility, not a network receiver or a
-dashboard. Python 3.10+ and the standard library are sufficient.
+1. Agree clock mapping, sensor placement, units and transport with M1-M3, then
+   write the three live adapters against `app/adapters/base.py`.
+2. Long-run buffer and latency measurement (V19) on the demonstration laptop.
+3. Replay equivalence across a recorded physical trial (V20) once one exists.
 
-```sh
-python3 M4-digital-twin/tools/replay.py M4-digital-twin/examples/cv_mock.jsonl --speed 2
-python3 M4-digital-twin/tools/replay.py M4-digital-twin/examples/normalized_mock.jsonl --no-wait
-```
+Items 2 and 3 are the only verification-plan entries the independent suite
+cannot reach, because both need a real producer rather than a generator.
 
-## Proposed implementation order
-
-1. Agree clock mapping, sensor placement, units and transport with M1-M3.
-2. Build mock/replay ingestion, normalization and stream-quality states.
-3. Add a measured 2D structure view and displacement/acceleration plots.
-4. Add trial recording, metrics and OFF/ON comparison with input context.
-5. Integrate real streams and execute the verification plan.
-
-Frontend framework, 3D library and deployment mode remain open decisions. Python
-is the proposed adapter/replay environment because M3 proposes Python; this does
-not require a particular frontend framework or transport.
-
-## Local playback dashboard
-
-Open `M4-digital-twin/dashboard/index.html` in a browser. The built-in demonstration uses synthetic measurements. Use **JSONL aç** to load `examples/cv_mock.jsonl` for a camera-only trial or `examples/normalized_mock.jsonl` for camera and illustrative roof acceleration. The six-frame example lasts 0.5 seconds. Move the timeline to 100, 400, and 500 ms to verify that Floor 3 reads 8 mm, is unavailable, and returns to 8 mm. The camera-only trial uses its own clock and contains no acceleration samples.
-
-Run the data tests from the repository root with Node.js:
-
-```sh
-node --test M4-digital-twin/tests/recording.test.cjs
-```
+Scope boundary unchanged: Module 4 never runs the latency-critical motor loop,
+and Module 1 must stay independently functional with the camera, server and
+dashboard disconnected.

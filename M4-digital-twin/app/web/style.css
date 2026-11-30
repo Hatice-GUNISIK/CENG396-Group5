@@ -1,0 +1,337 @@
+/* STRATA Module 4 dashboard.
+   Two themes from one set of custom properties. Colour carries meaning only:
+   provenance, severity and channel identity. Everything else is spacing. */
+
+:root{
+  --radius:10px;
+  --gap:14px;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+
+html[data-theme="light"]{
+  --bg:#f5f7fa;        --panel:#ffffff;      --panel-2:#f0f3f7;
+  --ink:#121820;       --ink-2:#39424f;
+  --muted:#5d6878;     --line:#e1e6ed;       --line-2:#cfd6e0;
+  --accent:#1f6f9c;
+  --ok:#1a7a46;        --warn:#9a6600;       --bad:#b02a2a;
+  --warn-bg:#fdf5e3;   --warn-line:#e0b04a;
+  /* Six channels, six hues far apart on the wheel. Green and red are kept
+     for stabilizer ON and OFF only; stage is grey and drawn dashed. */
+  --c-base:#1d63c9;    --c-f1:#a07800;       --c-f2:#c0329f;
+  --c-f3:#6a3fd4;      --c-stage:#6b7480;    --c-accel:#d2560c;
+  --grid:#eaeef4;      --axis:#9aa6b5;       --plot:#fbfcfe;
+  --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 1px rgba(16,24,40,.04);
+}
+html[data-theme="dark"]{
+  --bg:#0e1218;        --panel:#161b23;      --panel-2:#1b212b;
+  --ink:#e8edf4;       --ink-2:#c3ccd8;
+  --muted:#8e9cb0;     --line:#262e3a;       --line-2:#323c4b;
+  --accent:#5ec8e6;
+  --ok:#5fd08a;        --warn:#f0b429;       --bad:#ef6b64;
+  --warn-bg:#2a2213;   --warn-line:#8a6410;
+  --c-base:#4ea1ff;    --c-f1:#f2cc4a;       --c-f2:#f06ad8;
+  --c-f3:#b38cff;      --c-stage:#aab3c0;    --c-accel:#ff8a3d;
+  --grid:#1f2731;      --axis:#5c6878;       --plot:#10151d;
+  --shadow:none;
+}
+
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.55 var(--sans);
+  -webkit-font-smoothing:antialiased;
+}
+h2,h3{margin:0 0 .5rem;font-size:.72rem;font-weight:650;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--muted)}
+h2 .unit,h2 .scale,h3 .unit{text-transform:none;letter-spacing:0;font-weight:400;
+  color:var(--muted);opacity:.85;margin-left:.45rem;font-size:.72rem}
+
+/* ---------------------------------------------------------------- topbar */
+.topbar{
+  display:flex;align-items:center;gap:1rem;flex-wrap:wrap;
+  padding:.6rem 1.1rem;background:var(--panel);
+  border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20;
+}
+.brand{display:flex;flex-direction:column;line-height:1.15;margin-right:.4rem}
+.brand .mark{font-weight:750;letter-spacing:.14em;font-size:.95rem}
+.brand .sub{font-size:.7rem;color:var(--muted);letter-spacing:.02em}
+.chips{display:flex;flex-wrap:wrap;gap:.35rem;flex:1}
+.chip{
+  font-size:.72rem;padding:.22rem .55rem;border-radius:999px;
+  border:1px solid var(--line-2);color:var(--muted);background:var(--panel-2);
+  white-space:nowrap;
+}
+.chip-origin{font-weight:700;letter-spacing:.07em;
+  border-color:var(--warn-line);color:var(--warn);background:var(--warn-bg)}
+.chip-origin.live{border-color:var(--ok);color:var(--ok);background:transparent}
+.chip.ok{border-color:var(--ok);color:var(--ok)}
+.chip.warn{border-color:var(--warn-line);color:var(--warn)}
+.chip.bad{border-color:var(--bad);color:var(--bad);font-weight:650}
+.chip.rec{border-color:var(--bad);color:var(--bad);font-weight:700}
+.topActions{display:flex;gap:.35rem}
+.icon{
+  width:34px;height:30px;display:grid;place-items:center;font-size:.95rem;
+  background:var(--panel-2);color:var(--muted);border:1px solid var(--line-2);
+  border-radius:8px;cursor:pointer;line-height:1;
+}
+.icon:hover{color:var(--accent);border-color:var(--accent)}
+.icon.on{color:var(--accent);border-color:var(--accent)}
+
+/* --------------------------------------------------------------- banner */
+.banner{
+  margin:0;padding:.45rem 1.1rem;font-size:.78rem;
+  background:var(--warn-bg);color:var(--warn);
+  border-bottom:1px solid var(--warn-line);
+}
+.banner.hidden{display:none}
+.banner.stale{background:var(--bad);color:#fff;border-bottom-color:var(--bad);font-weight:600}
+.hint.error{color:var(--bad);font-weight:600}
+.hint.error:empty{display:none}
+
+/* ---------------------------------------------------------------- shell */
+.shell{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:var(--gap);
+  padding:var(--gap);align-items:start}
+.main{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+
+/* ---------------------------------------------------------------- stage */
+/* Twin, live charts and numbers side by side: the twin keeps its own width
+   and the charts take whatever is left, so no strip of the panel sits empty.
+   A narrower main column puts the charts under the twin instead. */
+.main{container-type:inline-size;container-name:main}
+.stage{display:grid;grid-template-columns:auto minmax(0,1fr) 215px;
+  grid-template-areas:"twin charts read";gap:calc(var(--gap) + 4px);
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  padding:1rem 1.1rem;box-shadow:var(--shadow);align-items:start}
+.stageView{grid-area:twin;min-width:0}
+.stage>.charts{grid-area:charts;gap:.7rem;min-width:0}
+.stage>.readout{grid-area:read}
+.stage .chartBlock{background:none;border:0;padding:0;box-shadow:none;border-radius:0}
+@container main (max-width:1060px){
+  .stage{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"twin read" "charts charts"}
+}
+@container main (max-width:640px){
+  .stage{grid-template-columns:minmax(0,1fr);grid-template-areas:"twin" "read" "charts"}
+}
+/* Height drives the size and width follows the drawing's own proportions,
+   so the box never letterboxes the structure into a corner. */
+.twinWrap{position:relative;width:fit-content;max-width:100%;margin:0 auto}
+svg#structure{display:block;height:340px;width:auto;max-width:100%;
+  background:var(--plot);border:1px solid var(--line);border-radius:8px}
+.pausedBadge{position:absolute;top:10px;left:10px;font-size:.7rem;font-weight:750;
+  letter-spacing:.08em;padding:.2rem .55rem;border-radius:6px;
+  background:var(--accent);color:#fff}
+html[data-theme="dark"] .pausedBadge{color:#0e1218}
+.pausedBadge.hidden{display:none}
+.icon.play.paused{background:var(--accent);border-color:var(--accent);color:#fff}
+html[data-theme="dark"] .icon.play.paused{color:#0e1218}
+.icon:disabled{opacity:.35;cursor:not-allowed}
+.chip.paused{border-color:var(--accent);color:var(--accent);font-weight:700}
+.readout{display:flex;flex-direction:column;min-width:0}
+.values{list-style:none;margin:0 0 1rem;padding:0}
+.values li{display:grid;grid-template-columns:1fr auto;align-items:baseline;
+  gap:.5rem;padding:.3rem 0;border-bottom:1px solid var(--line)}
+.values li:last-child{border-bottom:0}
+.values .name{display:flex;align-items:center;gap:.4rem;font-size:.8rem;color:var(--ink-2)}
+.values .swatch{width:9px;height:9px;border-radius:2px;flex:none}
+.values .frame{font-size:.64rem;color:var(--muted);opacity:.8}
+.values .num{font:600 1.02rem/1.1 var(--sans);font-variant-numeric:tabular-nums}
+.values .num small{font-size:.66rem;font-weight:400;color:var(--muted);margin-left:.15rem}
+.values .num.gone{color:var(--warn);font-weight:500;font-size:.8rem}
+.summary{display:grid;gap:.45rem}
+.summary .row{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:.5rem}
+.summary .label{font-size:.76rem;color:var(--muted)}
+.summary .val{font:600 .92rem/1.1 var(--sans);font-variant-numeric:tabular-nums}
+.summary .val.gone{color:var(--warn);font-weight:500;font-size:.78rem}
+
+/* --------------------------------------------------------------- charts */
+.charts{display:flex;flex-direction:column;gap:var(--gap)}
+.chartBlock{background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--radius);padding:1rem 1.1rem;box-shadow:var(--shadow)}
+canvas{width:100%;display:block;background:var(--plot);
+  border:1px solid var(--line);border-radius:8px}
+/* Fixed CSS heights: the backing store is resized for the pixel ratio, and
+   without these the canvas would grow on every frame on a HiDPI screen. */
+#dispChart{height:185px}
+#accelChart{height:105px}
+/* The live values change every frame. A grid whose column count depends only
+   on the box width, plus fixed-width numbers, keeps the rows from re-wrapping
+   (and the panel from growing and shrinking) as the digits change. */
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));
+  gap:.25rem .8rem;margin-top:.5rem;font-size:.74rem;color:var(--muted)}
+.legend span{display:flex;align-items:center;gap:.33rem;white-space:nowrap;min-width:0}
+.legend i{width:13px;height:3px;border-radius:2px;display:inline-block;flex:none}
+.legend b{font-weight:600;color:var(--ink-2);font-variant-numeric:tabular-nums;
+  display:inline-block;min-width:3.9em;text-align:right}
+.legend b.na{color:var(--warn);text-align:left}
+
+/* --------------------------------------------------------- live producers */
+body.mode-live .mockOnly, body.mode-replay .mockOnly{display:none}
+body:not(.mode-replay) .replayOnly{display:none}
+body:not(.mode-live) .liveOnly{display:none}
+.producers{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
+.producers li{border:1px solid var(--line);border-radius:8px;padding:.45rem .55rem;
+  background:var(--panel-2);font-size:.74rem}
+.producers .top{display:flex;justify-content:space-between;gap:.4rem;align-items:baseline}
+.producers .name{font-weight:600;color:var(--ink-2)}
+.producers .st{font-weight:650;text-transform:uppercase;font-size:.66rem;letter-spacing:.05em}
+.producers .meta{color:var(--muted);font-variant-numeric:tabular-nums;margin-top:.15rem;
+  word-break:break-all}
+.producers .pending{color:var(--warn)}
+
+/* ------------------------------------------------------- OFF vs ON (A/B) */
+html[data-theme="light"]{--c-off:#b4462f;--c-on:#1a7a46}
+html[data-theme="dark"]{--c-off:#ef7a64;--c-on:#5fd08a}
+.ab{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  padding:1rem 1.1rem;box-shadow:var(--shadow)}
+.abHead{display:flex;align-items:baseline;gap:.8rem}
+.abHead h2{margin-right:auto}
+.abState{font-size:.74rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.abState.ok{color:var(--ok)} .abState.bad{color:var(--bad);font-weight:650}
+.abState.paused{color:var(--accent);font-weight:650}
+/* A frozen comparison must not look like a moving one. */
+.ab.frozen .abView svg,.ab.frozen canvas{filter:grayscale(.85);opacity:.6}
+.headline .big.frozen{color:var(--muted)}
+.headline .formula{font-size:.68rem;color:var(--muted)}
+.abGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 280px;
+  gap:var(--gap);align-items:stretch;margin:.4rem 0 .8rem}
+.abView{margin:0;display:flex;flex-direction:column;gap:.35rem;min-width:0}
+.abView figcaption{font-size:.76rem;color:var(--muted);display:flex;align-items:center;gap:.45rem}
+/* The twins fill their column; the drawing keeps its own proportions. */
+.abView svg{display:block;width:100%;height:auto;max-height:430px;margin:0 auto;
+  background:var(--plot);border:1px solid var(--line);border-radius:8px}
+.abView figcaption{justify-content:center}
+body.focus .abView svg{max-height:46vh}
+.abView.off svg{border-top:3px solid var(--c-off)}
+.abView.on svg{border-top:3px solid var(--c-on)}
+.tag{font-size:.68rem;font-weight:750;letter-spacing:.08em;padding:.1rem .45rem;
+  border-radius:5px;color:#fff}
+.tag.off{background:var(--c-off)} .tag.on{background:var(--c-on)}
+html[data-theme="dark"] .tag{color:#0e1218}
+.abNumbers{display:flex;flex-direction:column;gap:.55rem;min-width:0}
+.headline{border:1px solid var(--line);border-radius:9px;padding:.7rem .8rem;background:var(--panel-2)}
+.headline .big{font:700 2rem/1.05 var(--sans);font-variant-numeric:tabular-nums;color:var(--c-on)}
+.headline .big.worse{color:var(--c-off)}
+.headline .big{min-height:2.1rem;display:flex;align-items:center}
+.headline .big.na{font-size:1rem;font-weight:600;color:var(--warn)}
+.headline .what{font-size:.74rem;color:var(--muted);margin-top:.25rem}
+.cmp{width:100%;border-collapse:collapse;font-size:.76rem;font-variant-numeric:tabular-nums}
+.cmp th,.cmp td{padding:.28rem .3rem;border-bottom:1px solid var(--line);text-align:right}
+.cmp th:first-child,.cmp td:first-child{text-align:left;color:var(--muted);font-weight:400}
+.cmp th{font-size:.66rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.cmp .off{color:var(--c-off)} .cmp .on{color:var(--c-on)} .cmp .d{font-weight:650}
+.same{font-size:.72rem;color:var(--ok)} .same.no{color:var(--warn)}
+#abChart{height:160px}
+#abTrend{height:120px}
+.abTrendTitle{margin-top:.9rem}
+.cmp td.now{font-weight:650}
+.cmp tr.roof td{border-top:1px solid var(--line-2)}
+.headline .run{font-size:.72rem;color:var(--muted);margin-top:.35rem;line-height:1.4}
+.headline .run b{color:var(--ink-2);font-variant-numeric:tabular-nums}
+.headline .match{color:var(--ok)} .headline .nomatch{color:var(--warn)}
+body.focus #abChart{height:18vh;min-height:130px}
+body.focus #abTrend{height:13vh;min-height:100px}
+@media (max-width:980px){.abGrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .abNumbers{grid-column:1 / -1}}
+@media (max-width:620px){.abGrid{grid-template-columns:minmax(0,1fr)}}
+
+/* --------------------------------------------------------------- drawer */
+.drawer{background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--radius);box-shadow:var(--shadow)}
+.drawer>summary{
+  cursor:pointer;list-style:none;padding:.65rem 1.1rem;display:flex;
+  align-items:center;justify-content:space-between;gap:.6rem;
+  font-size:.72rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--muted);
+}
+.drawer>summary::-webkit-details-marker{display:none}
+.drawer>summary::before{content:"▸";margin-right:.45rem;font-size:.7rem;transition:none}
+.drawer[open]>summary::before{content:"▾"}
+.drawerHint{text-transform:none;letter-spacing:0;font-weight:400;font-size:.72rem}
+.drawerHint.warn{color:var(--warn)} .drawerHint.bad{color:var(--bad)}
+.drawerBody{padding:0 1.1rem 1rem;border-top:1px solid var(--line)}
+.drawerBody h3{margin-top:1rem}
+
+/* --------------------------------------------------------------- tables */
+.grid{width:100%;border-collapse:collapse;font-size:.76rem;
+  font-variant-numeric:tabular-nums}
+.grid th,.grid td{text-align:left;padding:.32rem .45rem;
+  border-bottom:1px solid var(--line)}
+.grid th{color:var(--muted);font-weight:600;font-size:.7rem;
+  text-transform:uppercase;letter-spacing:.04em}
+.grid td.num{text-align:right}
+.ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+.events{list-style:none;margin:0;padding:0;max-height:12rem;overflow:auto;font-size:.74rem}
+.events li{padding:.26rem 0;border-bottom:1px solid var(--line);color:var(--muted)}
+.events li b{color:var(--ink-2);font-weight:600}
+.events li.warning b{color:var(--warn)} .events li.error b{color:var(--bad)}
+
+/* ----------------------------------------------------------------- rail */
+.rail{display:flex;flex-direction:column;gap:var(--gap);position:sticky;top:64px}
+.card{background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--radius);padding:.85rem .95rem;box-shadow:var(--shadow)}
+.card.collapsible{padding:0}
+.card.collapsible>summary{cursor:pointer;list-style:none;padding:.85rem .95rem;
+  display:flex;align-items:center;gap:.4rem}
+.card.collapsible>summary::-webkit-details-marker{display:none}
+.card.collapsible>summary h2{margin:0}
+.card.collapsible>summary::before{content:"▸";color:var(--muted);font-size:.7rem}
+.card.collapsible[open]>summary::before{content:"▾"}
+.card.collapsible>*:not(summary){padding-left:.95rem;padding-right:.95rem}
+.card.collapsible>*:last-child{padding-bottom:.95rem}
+.field{display:flex;flex-direction:column;gap:.2rem;margin-bottom:.5rem;min-width:0}
+.field>span{font-size:.68rem;color:var(--muted);letter-spacing:.02em}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;align-items:end}
+input,select,button{
+  font:inherit;font-size:.82rem;padding:.36rem .5rem;border-radius:7px;
+  border:1px solid var(--line-2);background:var(--panel-2);color:var(--ink);
+  width:100%;min-width:0;
+}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+button{cursor:pointer;font-weight:550;white-space:nowrap}
+button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+html[data-theme="dark"] button.primary{color:#0e1218}
+button.primary:hover:not(:disabled){filter:brightness(1.08);color:#fff}
+html[data-theme="dark"] button.primary:hover:not(:disabled){color:#0e1218}
+button.wide{width:100%;margin-top:.1rem}
+.checks{display:grid;gap:.3rem}
+.checks label{display:grid;grid-template-columns:auto 1fr;align-items:center;
+  column-gap:.45rem;font-size:.78rem;color:var(--ink-2);cursor:pointer}
+.effect{grid-column:2;font-style:normal;font-size:.68rem;color:var(--muted);
+  font-variant-numeric:tabular-nums;min-height:0}
+.effect:empty{display:none}
+.effect.hit{color:var(--warn);font-weight:600}
+.effect.bad{color:var(--bad);font-weight:600}
+.effect.ok{color:var(--ok)}
+.checks input[type=checkbox]{width:15px;height:15px;accent-color:var(--warn);flex:none;padding:0}
+.hint{font-size:.72rem;color:var(--muted);margin:.45rem 0 0;line-height:1.45}
+.result{font-size:.76rem;background:var(--panel-2);border:1px solid var(--line);
+  border-radius:7px;padding:.45rem .55rem;margin:.4rem 0;white-space:pre-wrap}
+.result:empty{display:none}
+.result ul{margin:.3rem 0 0;padding-left:1rem}
+
+footer{padding:.9rem 1.1rem 1.8rem;color:var(--muted);font-size:.72rem;text-align:center}
+
+/* -------------------------------------------------------- focus (demo) */
+body.focus .rail,
+body.focus .drawer,
+body.focus footer{display:none}
+body.focus .shell{grid-template-columns:minmax(0,1fr)}
+@container main (min-width:1061px){body.focus .stage{grid-template-columns:auto minmax(0,1fr) 250px}}
+body.focus svg#structure{height:44vh;min-height:280px}
+body.focus #dispChart{height:27vh;min-height:170px}
+body.focus #accelChart{height:12vh;min-height:100px}
+body.focus .values .num{font-size:1.25rem}
+body.focus .summary .val{font-size:1.05rem}
+
+/* --------------------------------------------------------------- narrow */
+@media (max-width:1180px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  .rail{position:static;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+}
+@media (max-width:760px){
+  .rail{grid-template-columns:minmax(0,1fr)}
+}

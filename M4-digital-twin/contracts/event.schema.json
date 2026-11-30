@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:strata:m4:event:v1",
+  "title": "M4 internal event record",
+  "description": "Internal M4 design only. Non-numeric occurrences: tracking, source health, control mode and diagnostics. Events are never encoded as fabricated numeric samples, and this does not prescribe M1/M2/M3 wire formats.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "type", "source", "trial_id", "kind", "severity", "source_t_ms", "trial_t_ms", "clock_map_id", "synchronized", "reason", "detail"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "type": {"const": "event"},
+    "source": {"type": "string", "minLength": 1},
+    "trial_id": {"type": "string", "minLength": 1},
+    "kind": {"enum": ["trial_start", "trial_stop", "marker_lost", "marker_recovered", "source_state", "control_state", "clock_reset", "recording_error", "buffer_overflow", "record_rejected", "fault_injected", "fault_cleared", "playback_paused", "playback_resumed"]},
+    "severity": {"enum": ["info", "warning", "error"]},
+    "source_t_ms": {"type": ["number", "null"], "minimum": 0},
+    "trial_t_ms": {"type": ["number", "null"], "minimum": 0},
+    "clock_map_id": {"type": ["string", "null"], "minLength": 1},
+    "synchronized": {"type": "boolean"},
+    "reason": {"type": "string", "minLength": 1},
+    "detail": {"type": "object"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"synchronized": {"const": true}}},
+      "then": {"properties": {"trial_t_ms": {"type": "number", "minimum": 0}, "clock_map_id": {"type": "string", "minLength": 1}}},
+      "else": {"properties": {"trial_t_ms": {"type": "null"}, "clock_map_id": {"type": "null"}}}
+    }
+  ]
+}

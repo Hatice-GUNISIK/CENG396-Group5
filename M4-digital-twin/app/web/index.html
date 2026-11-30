@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STRATA · Module 4 · Digital Twin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">STRATA</span>
+    <span class="sub">Module 4 · Digital Twin</span>
+  </div>
+
+  <div class="chips" id="chips">
+    <span class="chip chip-origin" id="chipOrigin">—</span>
+    <span class="chip" id="chipControl">control —</span>
+    <span class="chip" id="chipStreams">—</span>
+    <span class="chip" id="chipTrial">no trial</span>
+  </div>
+
+  <div class="topActions">
+    <button id="pauseToggle" type="button" class="icon play" title="Duraklat (Space)"
+            aria-label="Duraklat veya devam et">❚❚</button>
+    <button id="themeToggle" type="button" class="icon" title="Açık / koyu tema"
+            aria-label="Tema değiştir">◐</button>
+    <button id="focusToggle" type="button" class="icon" title="Sunum modu"
+            aria-label="Sunum modu">⤢</button>
+  </div>
+</header>
+
+<p class="banner stale hidden" id="versionBanner">
+  The dashboard server is older than this page, so some controls will not work.
+  Restart it: press Ctrl+C in its Terminal window, then run the launcher again.
+</p>
+<p class="banner" id="banner">
+  Data origin is not live measurement. Nothing shown here is evidence of physical performance.
+</p>
+
+<div class="shell">
+  <main class="main">
+
+    <section class="stage">
+      <div class="stageView">
+        <h2>Measured front view <span class="scale" id="scaleNote">—</span></h2>
+        <div class="twinWrap">
+          <svg id="structure" viewBox="0 0 420 330" role="img"
+               aria-label="Measured one-axis structure view"></svg>
+          <div class="pausedBadge hidden" id="pausedBadge">❚❚ PAUSED</div>
+        </div>
+      </div>
+
+      <div class="charts">
+        <div class="chartBlock">
+          <h2>Displacement <span class="unit">mm · relative to the fixed support</span></h2>
+          <canvas id="dispChart" height="180"></canvas>
+          <div class="legend" id="dispLegend"></div>
+        </div>
+        <div class="chartBlock">
+          <h2>Acceleration <span class="unit">m/s² · configured sensors</span></h2>
+          <canvas id="accelChart" height="130"></canvas>
+          <div class="legend" id="accelLegend"></div>
+        </div>
+      </div>
+
+      <div class="readout">
+        <h2>Now</h2>
+        <ul class="values" id="values"></ul>
+        <h2>This window</h2>
+        <div class="summary" id="summary"></div>
+      </div>
+    </section>
+
+
+    <section class="ab" id="abSection">
+      <div class="abHead">
+        <h2>Stabilizer OFF vs ON <span class="unit">same input, computed with the live stream</span></h2>
+        <span class="abState" id="abState">waiting for the first frames…</span>
+        <span class="chip chip-origin" id="abOrigin">SIMULATED</span>
+      </div>
+      <div class="abGrid">
+        <figure class="abView off">
+          <figcaption><span class="tag off">OFF</span> stage fixed to the base</figcaption>
+          <svg id="abOff" viewBox="0 0 380 300" role="img" aria-label="Structure with stabilizer off"></svg>
+        </figure>
+        <figure class="abView on">
+          <figcaption><span class="tag on">ON</span> stage counter-moves</figcaption>
+          <svg id="abOn" viewBox="0 0 380 300" role="img" aria-label="Structure with stabilizer on"></svg>
+        </figure>
+        <div class="abNumbers" id="abNumbers"></div>
+      </div>
+      <canvas id="abChart"></canvas>
+      <div class="legend" id="abLegend"></div>
+      <h3 class="abTrendTitle">Reduction over time <span class="unit" id="abTrendUnit">RMS over a sliding window, per floor</span></h3>
+      <canvas id="abTrend"></canvas>
+      <div class="legend" id="abTrendLegend"></div>
+      <p class="hint" id="abCaveat"></p>
+    </section>
+
+    <details class="drawer" id="diagnostics">
+      <summary>
+        <span>Diagnostics</span>
+        <span class="drawerHint" id="drawerHint"></span>
+      </summary>
+      <div class="drawerBody">
+        <h3>Source health</h3>
+        <table class="grid"><thead><tr>
+          <th>Source</th><th>State</th><th>Age</th><th>Accepted</th>
+          <th>Rejected</th><th>Dup</th><th>Invalid</th><th>Clock</th>
+        </tr></thead><tbody id="healthRows"></tbody></table>
+
+        <h3>Metrics <span class="unit">peak and time-weighted RMS over the buffered window</span></h3>
+        <table class="grid"><thead><tr>
+          <th>Channel</th><th>Unit</th><th>Peak |x|</th><th>RMS</th>
+          <th>Coverage</th><th>Valid / invalid</th><th>Note</th>
+        </tr></thead><tbody id="metricRows"></tbody></table>
+
+        <h3>Events</h3>
+        <ul class="events" id="eventList"></ul>
+      </div>
+    </details>
+  </main>
+
+  <aside class="rail" id="rail">
+    <section class="card" id="producersCard" hidden>
+      <h2>Live producers</h2>
+      <ul class="producers" id="producerList"></ul>
+      <p class="hint">Live mode generates nothing. A producer whose wire format is not agreed yet
+        is connected and logged raw, but its records are not interpreted.</p>
+    </section>
+
+    <section class="card mockOnly">
+      <h2>Test input <span class="unit">mock</span></h2>
+      <label class="field">
+        <span>Waveform</span>
+        <select id="waveform"></select>
+      </label>
+      <div class="pair">
+        <label class="field"><span>Amplitude</span>
+          <input id="amplitude" type="number" min="0" max="40" step="0.5" value="10">
+        </label>
+        <label class="field"><span>Frequency</span>
+          <input id="frequency" type="number" min="0.05" max="5" step="0.05" value="0.7">
+        </label>
+      </div>
+      <p class="hint" id="waveformNote"></p>
+      <div class="pair">
+        <label class="field"><span>Mock controller gain</span>
+          <input id="controlGain" type="number" min="0" max="1.5" step="0.05" value="0.85"></label>
+        <label class="field"><span>Latency (ms)</span>
+          <input id="controlLatency" type="number" min="0" max="500" step="5" value="40"></label>
+      </div>
+      <p class="hint">How much of the base motion the simulated stabilizer cancels, and how late.
+        Illustrative settings, not measured properties.</p>
+    </section>
+
+    <section class="card mockOnly">
+      <h2>Inject a fault <span class="unit">holds until you clear it</span></h2>
+      <div class="checks">
+        <label><input type="checkbox" id="fault_marker_loss"><span>roof marker lost</span>
+          <em class="effect" id="eff_fault_marker_loss"></em></label>
+        <label><input type="checkbox" id="fault_reference_loss"><span>CV reference lost</span>
+          <em class="effect" id="eff_fault_reference_loss"></em></label>
+        <label><input type="checkbox" id="fault_imu_dropout"><span>IMU feed drops</span>
+          <em class="effect" id="eff_fault_imu_dropout"></em></label>
+        <label><input type="checkbox" id="fault_imu_saturation"><span>IMU saturates</span>
+          <em class="effect" id="eff_fault_imu_saturation"></em></label>
+        <label><input type="checkbox" id="fault_duplicates"><span>duplicate frames</span>
+          <em class="effect" id="eff_fault_duplicates"></em></label>
+        <label><input type="checkbox" id="fault_unmapped_imu_clock"><span>IMU clock unmapped</span>
+          <em class="effect" id="eff_fault_unmapped_imu_clock"></em></label>
+      </div>
+      <p class="hint error" id="faultError"></p>
+    </section>
+
+    <section class="card">
+      <h2>Mode</h2>
+      <div class="pair">
+        <label class="field"><span>Data source</span>
+          <select id="sourceMode">
+            <option value="simulated">Mock simulation</option>
+            <option value="live">Live (Modules 1–3)</option>
+            <option value="replay">Replay (file)</option>
+          </select>
+        </label>
+        <label class="field mockOnly"><span>Mock control</span>
+          <select id="controlMode"><option value="on">ON</option><option value="off">OFF</option></select>
+        </label>
+      </div>
+      <label class="field replayOnly"><span>Replay file</span>
+        <input id="replayPath" type="text" placeholder="examples/cv_mock.jsonl" autocomplete="off">
+      </label>
+      <button id="applySource" type="button" class="wide">Apply</button>
+      <p class="hint error" id="sourceError"></p>
+      <p class="hint mockOnly">Mock control sets what the simulated M1 reports. This dashboard
+        issues no motor or safety command in any mode.</p>
+      <p class="hint liveOnly">Control state comes from Module 1. This dashboard issues no motor
+        or safety command.</p>
+    </section>
+
+    <section class="card">
+      <h2>Trial</h2>
+      <input id="trialName" type="text" placeholder="trial name (optional)" autocomplete="off">
+      <div class="pair">
+        <button id="startTrial" type="button" class="primary">Start recording</button>
+        <button id="stopTrial" type="button" disabled>Stop</button>
+      </div>
+      <p class="hint" id="actionResult"></p>
+    </section>
+
+    <details class="card collapsible">
+      <summary><h2>Compare &amp; export</h2></summary>
+      <div class="pair">
+        <label class="field"><span>OFF trial</span><select id="offTrial"></select></label>
+        <label class="field"><span>ON trial</span><select id="onTrial"></select></label>
+      </div>
+      <div class="pair">
+        <label class="field"><span>Channel</span>
+          <input id="cmpChannel" type="text" value="FLOOR_3" autocomplete="off"></label>
+        <label class="field"><span>Metric</span>
+          <select id="cmpMetric">
+            <option value="peak_abs">peak |x|</option><option value="rms">RMS</option>
+          </select></label>
+      </div>
+      <div class="pair">
+        <button id="runCompare" type="button">Compare</button>
+        <button id="refreshTrials" type="button">Refresh</button>
+      </div>
+      <div class="result" id="compareResult"></div>
+      <div class="pair">
+        <label class="field"><span>Export</span><select id="exportTrial"></select></label>
+        <button id="runExport" type="button">CSV + report</button>
+      </div>
+    </details>
+  </aside>
+</div>
+
+<footer>
+  Experimental active stabilization demonstrator · measured response and illustrative
+  simulation only. Not an earthquake simulator and not a building-safety certification.
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>
