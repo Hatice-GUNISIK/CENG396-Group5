@@ -24,3 +24,11 @@ Her çalışma için tarih, değişiklik, gerekçe, doğrulama ve açık kalan n
 - **Gerekçe:** Otomatik testlerin yanında dosya seçiciden panel durum satırına kadar demo akışını doğrulamak.
 - **Doğrulama:** Yerel HTTP sunucusundan panel açıldı. Tarayıcıda `examples/normalized_mock.jsonl` seçildi. Durum satırı “Sentetik normalize M4 kaydı · 3 geçersiz · 0 senkron dışı · 0 veri olmayan kanal” gösterdi. Beş otomatik test de geçti.
 - **Açık:** Ayrı kamera dosyasını seçip zaman çubuğunda 100, 400 ve 500 ms noktalarını sunum bilgisayarında prova et.
+
+## 30 Kasım 2026
+
+### Kamera kaydının tarayıcı provası
+
+- **Gerekçe:** Dosya seçimi, zaman çubuğu ve eksik kamera ölçümünün panelde gösterilmesini doğrulamak.
+- **Doğrulama:** Yerel panelde `examples/cv_mock.jsonl` dosyası açıldı. Üçüncü kat 100 ms’de 8 mm, 400 ms’de eksik, 500 ms’de tekrar 8 mm göründü. Taban tepe/RMS değerleri 10/7,07 mm, çatı değerleri 8/6,53 mm olarak gösterildi. İvme metriği boş kaldı.
+- **Açık:** Sunum bilgisayarı farklıysa aynı kısa akışı o bilgisayarda da çalıştır.
