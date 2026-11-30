@@ -53,6 +53,8 @@ Top section:
   dashed and marked "NO DATA".
 - Middle: the displacement chart (mm) and the acceleration chart (m/s²), showing the
   last 20 seconds. Where data stops, the line stops too. Gaps are never filled in.
+  In mock mode every layer (base, stage, floors 1-3) has an acceleration channel.
+  A colour always means the same layer in both charts.
 - Below the charts each channel name has a small checkbox. Untick it to hide that
   channel from the chart. The data is still recorded. The choice is remembered in the
   browser. In presentation mode (F) the checkboxes are hidden and only the selected

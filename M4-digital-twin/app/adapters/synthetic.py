@@ -36,6 +36,19 @@ M1_SOURCE = "m1_sim"
 STAGE_REFERENCE_FRAME = "base_relative"
 IMU_REFERENCE_FRAME = "configured_sensor_x"
 
+# Mock simulation: one IMU on every layer, all on one board, so one clock and
+# one timestamp per reading - the record shape proposed to Module 2 in
+# contracts/M2_IMU_DIRECTIVE.md. The real installation may use fewer sensors;
+# live mode takes whatever Module 2 actually reports.
+# (sensor id in the record, channel name in Module 4)
+IMU_SENSORS = (
+    ("BASE", "base_accel_x"),
+    ("STAGE", "stage_accel_x"),
+    ("FLOOR_1", "floor1_accel_x"),
+    ("FLOOR_2", "floor2_accel_x"),
+    ("FLOOR_3", "roof_accel_x"),
+)
+
 MARKER_IDS = {"BASE": 10, "FLOOR_1": 21, "FLOOR_2": 22, "FLOOR_3": 23}
 FLOOR_CHANNELS = ("FLOOR_1", "FLOOR_2", "FLOOR_3")
 
@@ -100,7 +113,7 @@ class SyntheticAdapter(SourceAdapter):
 
         self._cv = CvRecordAdapter(clocks, source_override=CV_SOURCE, origin="synthetic")
         self._stop = False
-        self._imu_saturated = False
+        self._imu_saturated = {sensor: False for sensor, _ in IMU_SENSORS}
         self._stage_saturated = False
 
     # -- live changes, applied between ticks ---------------------------------
@@ -147,16 +160,25 @@ class SyntheticAdapter(SourceAdapter):
         stage_before = self.stage_absolute_mm(t_s - lag, control_on)
         return stage_now + gain * (stage_now - stage_before)
 
-    def roof_accel_m_s2(self, t_s: float) -> float:
-        """Second derivative of the generated roof displacement, in m/s2.
+    def _position_mm(self, sensor: str, t_s: float) -> float:
+        if sensor == "BASE":
+            return self.base_mm(t_s)
+        if sensor == "STAGE":
+            return self.stage_absolute_mm(t_s)
+        return self.floor_mm(int(sensor.split("_")[1]), t_s)
+
+    def accel_m_s2(self, sensor: str, t_s: float) -> float:
+        """Second derivative of the generated position of that layer, in m/s2.
 
         The generator differentiating its own closed-form signal. This is not
         an integration or differentiation of measured data.
         """
         h = 0.002
-        second = (self.floor_mm(3, t_s + h) - 2.0 * self.floor_mm(3, t_s)
-                  + self.floor_mm(3, t_s - h)) / (h * h)
-        return second / 1000.0
+        x = lambda t: self._position_mm(sensor, t)
+        return (x(t_s + h) - 2.0 * x(t_s) + x(t_s - h)) / (h * h) / 1000.0
+
+    def roof_accel_m_s2(self, t_s: float) -> float:
+        return self.accel_m_s2("FLOOR_3", t_s)
 
     def control_state(self) -> str:
         return "ON" if self.control_on else "OFF"
@@ -246,51 +268,52 @@ class SyntheticAdapter(SourceAdapter):
         }
 
     def _imu_record(self, sequence: int, t_ms: float) -> RawRecord:
+        """One acquisition cycle of the four IMUs: one timestamp, four readings."""
         t_s = t_ms / 1000.0
-        value = self.roof_accel_m_s2(t_s)
-        saturated = self.faults.saturated(value) or abs(value) > self.imu_full_scale_m_s2
         trial_t_ms, clock_map_id, synchronized = self.clocks.map_time(IMU_SOURCE, t_ms)
+        limit = (self.faults.imu_saturation_limit
+                 if self.faults.imu_saturation_limit is not None else self.imu_full_scale_m_s2)
+        readings, samples, events = [], [], []
+        for sensor, channel in IMU_SENSORS:
+            value = self.accel_m_s2(sensor, t_s)
+            saturated = self.faults.saturated(value) or abs(value) > self.imu_full_scale_m_s2
+            readings.append({"id": sensor, "ax_m_s2": None if saturated else round(value, 6),
+                             "valid": not saturated,
+                             "reason": "saturated" if saturated else "ok"})
+            samples.append(Sample(
+                source=IMU_SOURCE, trial_id=self.trial_id, sequence=sequence,
+                channel=channel, origin="synthetic", source_t_ms=float(t_ms),
+                timing_basis="synthetic", quantity="acceleration",
+                reference_frame=IMU_REFERENCE_FRAME,
+                value=None if saturated else round(value, 6),
+                valid=not saturated, reason="saturated" if saturated else "ok",
+                confidence=0 if saturated else None,
+                trial_t_ms=trial_t_ms, clock_map_id=clock_map_id, synchronized=synchronized,
+            ).validate())
+            # One event when a sensor starts saturating and one when it stops,
+            # not one per sample.
+            if saturated != self._imu_saturated[sensor]:
+                self._imu_saturated[sensor] = saturated
+                events.append(Event(
+                    source=IMU_SOURCE, trial_id=self.trial_id, kind="source_state",
+                    severity="warning" if saturated else "info",
+                    reason=(f"IMU {sensor} saturation began" if saturated
+                            else f"IMU {sensor} back in range"),
+                    source_t_ms=float(t_ms), trial_t_ms=trial_t_ms,
+                    clock_map_id=clock_map_id, synchronized=synchronized,
+                    detail={"health": "saturated", "sensor_id": sensor, "limit_m_s2": limit},
+                ).validate())
         raw = {
             "type": "measurement",
             "schema_version": 1,
             "source": IMU_SOURCE,
             "trial_id": self.trial_id,
             "sequence": sequence,
-            "sensor_id": "roof_accel_x",
             "t_ms": round(t_ms, 3),
             "timing_basis": "synthetic",
-            "ax_m_s2": None if saturated else round(value, 6),
-            "valid": not saturated,
-            "health": "saturated" if saturated else "ok",
+            "sensors": readings,
         }
-        sample = Sample(
-            source=IMU_SOURCE, trial_id=self.trial_id, sequence=sequence,
-            channel="roof_accel_x", origin="synthetic", source_t_ms=float(t_ms),
-            timing_basis="synthetic", quantity="acceleration",
-            reference_frame=IMU_REFERENCE_FRAME,
-            value=None if saturated else float(raw["ax_m_s2"]),
-            valid=not saturated, reason="saturated" if saturated else "ok",
-            confidence=0 if saturated else None,
-            trial_t_ms=trial_t_ms, clock_map_id=clock_map_id, synchronized=synchronized,
-        ).validate()
-        events = []
-        # One event when saturation starts, one when it ends - not one per sample.
-        if saturated != self._imu_saturated:
-            self._imu_saturated = saturated
-            events.append(
-                Event(
-                    source=IMU_SOURCE, trial_id=self.trial_id, kind="source_state",
-                    severity="warning" if saturated else "info",
-                    reason="IMU saturation began" if saturated else "IMU back in range",
-                    source_t_ms=float(t_ms), trial_t_ms=trial_t_ms,
-                    clock_map_id=clock_map_id, synchronized=synchronized,
-                    detail={"health": "saturated",
-                            "limit_m_s2": (self.faults.imu_saturation_limit
-                                           if self.faults.imu_saturation_limit is not None
-                                           else self.imu_full_scale_m_s2)},
-                ).validate()
-            )
-        return RawRecord(source=IMU_SOURCE, raw=raw, samples=[sample],
+        return RawRecord(source=IMU_SOURCE, raw=raw, samples=samples,
                          events=events, source_t_ms=float(t_ms))
 
     def _m1_record(self, sequence: int, t_ms: float) -> RawRecord:

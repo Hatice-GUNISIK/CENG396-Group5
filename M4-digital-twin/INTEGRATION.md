@@ -72,7 +72,7 @@ a correction is a small change.
 | `status=reference_lost` invalidates every CV displacement | `app/adapters/cv.py` | confirming M3's module-state semantics |
 | M1 exposes a relative stage position (`base_relative`) plus control state and limit flags | `app/adapters/synthetic.py` | M1 publishing its actual telemetry fields |
 | `xs = xb + xr` is only derived when both are valid and on one approved clock map; it is labelled derived in the view | `app/web/app.js` | agreeing whether M1 or M3 owns the stage absolute position |
-| M2 provides one roof X acceleration channel in `m/s²`; placement is illustrative | `app/adapters/synthetic.py` | M2 confirming which IMUs are physically installed and where |
+| Mock simulation puts one X accelerometer (`m/s²`) on every layer - base, stage, floors 1-3 - on one board with one clock; live mode uses whatever M2 reports | `app/adapters/synthetic.py` | M2 confirming which IMUs are physically installed and where (proposal: base, stage, floor 1, roof; see `contracts/M2_IMU_DIRECTIVE.md`) |
 | Positive X means the same physical direction for every source | whole pipeline | a group-level sign convention, checked on hardware |
 | Stale after 750 ms, max analysis gap 250 ms, minimum coverage 0.6 | `app/config.py` | pilot runs on the real rates; none of these is a measured value |
 

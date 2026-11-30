@@ -8,13 +8,20 @@
 "use strict";
 
 const DISPLACEMENT_ORDER = ["BASE", "FLOOR_1", "FLOOR_2", "FLOOR_3", "stage_relative_x"];
+// Acceleration channels, bottom of the structure to the top. Each one takes
+// the colour of its layer, so a colour means the same layer in both charts.
+const ACCEL_ORDER = ["base_accel_x", "stage_accel_x", "floor1_accel_x",
+  "floor2_accel_x", "roof_accel_x"];
 const CHANNEL_VAR = {
   BASE: "--c-base", FLOOR_1: "--c-f1", FLOOR_2: "--c-f2",
-  FLOOR_3: "--c-f3", stage_relative_x: "--c-stage", roof_accel_x: "--c-accel",
+  FLOOR_3: "--c-f3", stage_relative_x: "--c-stage",
+  base_accel_x: "--c-base", stage_accel_x: "--c-stage", floor1_accel_x: "--c-f1",
+  floor2_accel_x: "--c-f2", roof_accel_x: "--c-f3",
 };
 const PRETTY = {
   BASE: "base", FLOOR_1: "floor 1", FLOOR_2: "floor 2", FLOOR_3: "floor 3",
-  stage_relative_x: "stage", roof_accel_x: "roof accel",
+  stage_relative_x: "stage", base_accel_x: "base accel", stage_accel_x: "stage accel",
+  floor1_accel_x: "floor 1 accel", floor2_accel_x: "floor 2 accel", roof_accel_x: "roof accel",
 };
 const FAULT_IDS = ["fault_marker_loss", "fault_reference_loss", "fault_imu_dropout",
   "fault_imu_saturation", "fault_duplicates", "fault_unmapped_imu_clock"];
@@ -149,8 +156,11 @@ function ingest(points) {
 const displacementSeries = () => DISPLACEMENT_ORDER
   .map((channel) => [...series.values()].find((e) => e.channel === channel))
   .filter(Boolean);
-const accelerationSeries = () =>
-  [...series.values()].filter((e) => e.quantity === "acceleration");
+const accelerationSeries = () => {
+  const rank = (channel) => { const i = ACCEL_ORDER.indexOf(channel); return i < 0 ? 99 : i; };
+  return [...series.values()].filter((e) => e.quantity === "acceleration")
+    .sort((a, b) => rank(a.channel) - rank(b.channel));
+};
 
 function redrawCharts() {
   drawChart(el("dispChart"), shown(displacementSeries()), "mm");
@@ -446,8 +456,11 @@ function renderStructure(state) {
 function renderValues(state) {
   const order = {};
   DISPLACEMENT_ORDER.forEach((name, index) => { order[name] = index; });
-  const channels = [...state.channels].sort(
-    (a, b) => (order[a.channel] ?? 99) - (order[b.channel] ?? 99));
+  // Every layer's acceleration is listed under the acceleration chart; here
+  // only the roof's stays, to keep this column short.
+  const channels = [...state.channels]
+    .filter((c) => c.quantity !== "acceleration" || c.channel === "roof_accel_x")
+    .sort((a, b) => (order[a.channel] ?? 99) - (order[b.channel] ?? 99));
 
   el("values").innerHTML = channels.map((channel) => {
     const known = channel.last_valid && channel.last_value !== null;
@@ -951,7 +964,11 @@ function renderAbNumbers(fresh) {
     model = `<br>formula predicts <b>${pctText(predicted)}</b>${check}
       <span class="formula">(from gain and latency — not a measurement)</span>`;
   }
-  const headline = `${big}
+  // Say what the percentage measures right next to it. A negative change is
+  // less roof vibration; a positive one means the stabilizer made it worse.
+  const label = roofNow.pct !== null && roofNow.pct !== undefined && roofNow.pct < 0
+    ? "roof vibration<br>increase" : "roof vibration<br>reduction";
+  const headline = `<div class="bigRow">${big}<div class="bigLabel">${label}</div></div>
     <div class="what">roof motion, last ${(abModel.window_ms / 1000).toFixed(1)} s, stabilizer ON vs OFF</div>
     <div class="run">since this run started <b>${pctText(runRoof)}</b>${model}</div>`;
 

@@ -44,7 +44,7 @@
 
     <section class="stage">
       <div class="stageView">
-        <h2>Measured front view <span class="scale" id="scaleNote">—</span></h2>
+        <h2><span class="ttl">Measured front view</span> <span class="scale" id="scaleNote">—</span></h2>
         <div class="twinWrap">
           <svg id="structure" viewBox="0 0 420 330" role="img"
                aria-label="Measured one-axis structure view"></svg>
@@ -54,21 +54,21 @@
 
       <div class="charts">
         <div class="chartBlock">
-          <h2>Displacement <span class="unit">mm · relative to the fixed support</span></h2>
+          <h2><span class="ttl">Displacement</span> <span class="unit">mm · relative to the fixed support</span></h2>
           <canvas id="dispChart" height="180"></canvas>
           <div class="legend" id="dispLegend"></div>
         </div>
         <div class="chartBlock">
-          <h2>Acceleration <span class="unit">m/s² · configured sensors</span></h2>
+          <h2><span class="ttl">Acceleration</span> <span class="unit">m/s² · configured sensors</span></h2>
           <canvas id="accelChart" height="130"></canvas>
           <div class="legend" id="accelLegend"></div>
         </div>
       </div>
 
       <div class="readout">
-        <h2>Now</h2>
+        <h2><span class="ttl">Now</span></h2>
         <ul class="values" id="values"></ul>
-        <h2>This window</h2>
+        <h2><span class="ttl">This window</span></h2>
         <div class="summary" id="summary"></div>
       </div>
     </section>
@@ -76,7 +76,7 @@
 
     <section class="ab" id="abSection">
       <div class="abHead">
-        <h2>Stabilizer OFF vs ON <span class="unit">same input, computed with the live stream</span></h2>
+        <h2><span class="ttl">Stabilizer OFF vs ON</span> <span class="unit">same input, computed with the live stream</span></h2>
         <span class="abState" id="abState">waiting for the first frames…</span>
         <span class="chip chip-origin" id="abOrigin">SIMULATED</span>
       </div>
@@ -93,7 +93,7 @@
       </div>
       <canvas id="abChart"></canvas>
       <div class="legend" id="abLegend"></div>
-      <h3 class="abTrendTitle">Reduction over time <span class="unit" id="abTrendUnit">RMS over a sliding window, per floor</span></h3>
+      <h3 class="abTrendTitle"><span class="ttl">Reduction over time</span> <span class="unit" id="abTrendUnit">RMS over a sliding window, per floor</span></h3>
       <canvas id="abTrend"></canvas>
       <div class="legend" id="abTrendLegend"></div>
       <p class="hint" id="abCaveat"></p>

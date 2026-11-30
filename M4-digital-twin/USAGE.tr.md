@@ -51,7 +51,9 @@ python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
   konuma göre hareket eder. Hareket gözle görülsün diye büyütülmüştür, ölçek başlıkta
   yazar. Verisi olmayan kat kesikli çizilir ve üstünde "NO DATA" yazar.
 - Ortada yer değiştirme grafiği (mm) ve ivme grafiği (m/s²). Son 20 saniyeyi gösterir.
-  Veri kesilen yerde çizgi de kesilir, arası doldurulmaz.
+  Veri kesilen yerde çizgi de kesilir, arası doldurulmaz. Mock modda her katmanın
+  (taban, stage, kat 1-3) bir ivme kanalı var. Bir renk iki grafikte de aynı katmanı
+  gösterir.
 - Grafiklerin altındaki kanal adlarının yanında küçük kutular var. Kutuyu kaldırınca o
   kanal grafikten çıkar, veri yine de kaydedilir. Seçim tarayıcıda hatırlanır. Sunum
   modunda (F) kutular gizlenir, sadece seçili kanallar görünür.

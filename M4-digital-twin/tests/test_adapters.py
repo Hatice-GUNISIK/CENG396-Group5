@@ -202,3 +202,52 @@ class SyntheticAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FourImuTests(unittest.TestCase):
+    """The mock IMU has one sensor on every layer, all on one board: one
+    timestamp per reading, the record shape proposed to Module 2."""
+
+    def _records(self, **kw):
+        from app.adapters.synthetic import SyntheticAdapter, IMU_SOURCE
+        from app.config import AppConfig
+        adapter = SyntheticAdapter(AppConfig().clock_registry(), paced=False,
+                                   duration_ms=3000, loss_window_ms=None, **kw)
+        return [r for r in adapter.records() if r.source == IMU_SOURCE]
+
+    def test_every_layer_shares_one_timestamp(self):
+        records = self._records()
+        self.assertGreater(len(records), 100)
+        for record in records[:50]:
+            channels = [s.channel for s in record.samples]
+            self.assertEqual(channels, ["base_accel_x", "stage_accel_x", "floor1_accel_x",
+                                        "floor2_accel_x", "roof_accel_x"])
+            self.assertEqual(len({s.source_t_ms for s in record.samples}), 1)
+            self.assertEqual([x["id"] for x in record.raw["sensors"]],
+                             ["BASE", "STAGE", "FLOOR_1", "FLOOR_2", "FLOOR_3"])
+
+    def test_base_acceleration_matches_the_closed_form(self):
+        import math
+        from app import waveforms
+        records = self._records(waveform=waveforms.get("sine", amplitude_mm=10.0,
+                                                       frequency_hz=0.7))
+        peak = max(abs(s.value) for r in records for s in r.samples
+                   if s.channel == "base_accel_x" and s.value is not None)
+        expected = (2 * math.pi * 0.7) ** 2 * 10.0 / 1000.0
+        self.assertAlmostEqual(peak, expected, delta=expected * 0.02)
+
+    def test_stabilizer_on_lowers_stage_acceleration(self):
+        def rms(control_on):
+            values = [s.value for r in self._records(control_on=control_on)
+                      for s in r.samples if s.channel == "stage_accel_x"]
+            return (sum(v * v for v in values) / len(values)) ** 0.5
+        self.assertLess(rms(True), rms(False) * 0.5)
+
+    def test_saturation_is_per_sensor_and_never_zero(self):
+        from app.faults import FaultPlan
+        records = self._records(faults=FaultPlan(imu_saturation_limit=0.05))
+        for record in records:
+            for sample in record.samples:
+                if not sample.valid:
+                    self.assertIsNone(sample.value)
+                    self.assertEqual(sample.reason, "saturated")

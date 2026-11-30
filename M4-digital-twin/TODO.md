@@ -61,8 +61,9 @@ Once the data formats arrive:
 
 - [ ] Write the M2 reader (four sensors, `M2_IMU_DIRECTIVE.md` format)
 - [ ] Write the M1 reader
-- [ ] Extend the mock simulation to four acceleration channels
-- [ ] Adjust the acceleration chart for four sensors
+- [x] Mock simulation has an acceleration channel on every layer (base, stage,
+      floors 1-3), in the colour of its layer
+- [ ] Match the live acceleration channels to the sensors M2 actually installs
 - [ ] Add two ratios to the comparison: stage ÷ base (what the stabilizer does) and
       roof ÷ stage (how the structure responds)
 - [ ] Clock matching with tap detection or ping

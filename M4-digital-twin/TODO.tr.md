@@ -61,8 +61,9 @@ Veri formatları gelince:
 
 - [ ] M2 okuyucusunu yaz (dört sensör, `M2_IMU_DIRECTIVE.md` formatı)
 - [ ] M1 okuyucusunu yaz
-- [ ] Mock simülasyonu dört ivme kanalına çıkar
-- [ ] İvme grafiğini dört sensöre göre düzenle
+- [x] Mock simülasyonda her katmanda bir ivme kanalı var (taban, stage, kat 1-3),
+      her biri kendi katmanının renginde
+- [ ] Canlı ivme kanallarını M2'nin gerçekten taktığı sensörlere göre ayarla
 - [ ] Karşılaştırmaya iki oran ekle: stage ÷ base (stabilizörün etkisi) ve çatı ÷ stage
       (yapının tepkisi)
 - [ ] Saat eşleme için darbe tespiti veya ping desteği
