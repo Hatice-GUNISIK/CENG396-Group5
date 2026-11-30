@@ -5,8 +5,8 @@
 live. Live mode reads Module 3 today; Module 1 and Module 2 formats are not agreed
 yet. No physical measurement is claimed anywhere.
 
-Turkish quick guides: [KULLANIM.md](KULLANIM.md) (how to run and use it) and
-[YAPILACAKLAR.md](YAPILACAKLAR.md) (open items and what we need from M1-M3).
+Turkish quick guides: [USAGE.md](USAGE.md) (how to run and use it) and
+[TODO.md](TODO.md) (open items and what we need from M1-M3).
 **Design baseline:** 5 November 2026 planning package; implementation started
 25 November 2026.
 
@@ -160,8 +160,8 @@ M4-digital-twin/
     run_verification.py  runs the suite and writes the acceptance report
   tests/                 134 tests, standard library only
   INTEGRATION.md         assumptions, open contract decisions, verification status
-  KULLANIM.md            how to run and use the dashboard (Turkish)
-  YAPILACAKLAR.md        open items and what we need from other modules (Turkish)
+  USAGE.md               how to run and use the dashboard (Turkish)
+  TODO.md                open items and what we need from other modules (Turkish)
 ```
 
 ## Implementation choices and why

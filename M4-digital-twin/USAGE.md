@@ -1,7 +1,7 @@
 # Modül 4 kullanım kılavuzu
 
 Bu dosya Modül 4 panelinin nasıl çalıştırıldığını ve içinde neler olduğunu anlatıyor.
-Eksikler ve diğer modüllerden beklediklerimiz için `YAPILACAKLAR.md` dosyasına bakın.
+Eksikler ve diğer modüllerden beklediklerimiz için `TODO.md` dosyasına bakın.
 
 ## Kurulum
 
