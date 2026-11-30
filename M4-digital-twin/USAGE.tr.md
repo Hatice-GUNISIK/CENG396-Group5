@@ -1,8 +1,8 @@
-# Modül 4 kullanım kılavuzu
+# Digital Twin and Analytics - kullanım kılavuzu
 
 English: [USAGE.md](USAGE.md)
 
-Bu dosya Modül 4 panelinin nasıl çalıştırıldığını ve içinde neler olduğunu anlatıyor.
+Bu dosya Digital Twin and Analytics panelinin nasıl çalıştırıldığını ve içinde neler olduğunu anlatıyor.
 Eksikler ve diğer modüllerden beklediklerimiz için `TODO.tr.md` dosyasına bakın.
 
 ## Kurulum
@@ -25,7 +25,8 @@ Panelin sağındaki "Mode" kartından ya da komut satırından seçilir.
 
 **Mock simulation (varsayılan).** Sensör gerekmez. Taban hareketi bizim seçtiğimiz bir
 dalgadan üretilir, stabilizör de basit bir modelle simüle edilir. Ekranın üstünde
-sürekli turuncu bir uyarı durur, yani bu veriyi gerçek ölçüm sanmak mümkün değil.
+sol üstte sürekli "MOCK SIMULATION" etiketi durur, yani bu veriyi gerçek ölçüm sanmak
+mümkün değil.
 Hocaya modülü tek başına göstermek için bu mod kullanılır.
 
 **Live.** Veri gerçekten diğer modüllerden gelir. Şu an sadece M3 (kamera)

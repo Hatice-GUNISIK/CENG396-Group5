@@ -1,4 +1,4 @@
-# Modül 4 - Dijital İkiz ve Analiz
+# Digital Twin and Analytics
 
 English: [README.md](README.md)
 
@@ -11,7 +11,7 @@ Kısa kılavuzlar: [USAGE.tr.md](USAGE.tr.md) (nasıl çalıştırılır, nasıl
 [TODO.tr.md](TODO.tr.md) (eksikler ve M1-M3'ten beklediklerimiz).
 **Tasarım temeli:** 5 Kasım 2026 planlama paketi. Uygulama 25 Kasım 2026'da başladı.
 
-Modül 4 ölçümleri ve kontrol durumunu alır, zamanlarını ortak bir zamana oturtur,
+Digital Twin and Analytics ölçümleri ve kontrol durumunu alır, zamanlarını ortak bir zamana oturtur,
 ölçüme dayalı yapı görünümünü günceller, grafikleri ve deneme metriklerini gösterir.
 Ham kamera görüntüsü okumaz, IMU kalibre etmez, motor döngüsünü kapatmaz.
 
@@ -82,7 +82,7 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 | Yer değiştirme grafiği | mm, işaretli, kanal başına. `stage_relative_x` farklı bir referansa göre ölçüldüğü için kesikli çizilir. Geçersiz örnekler boşluk olarak kalır. Her kanal onay kutusuyla gizlenebilir |
 | İvme grafiği | m/s², sadece tanımlı sensörler |
 | Kaynak sağlığı | Her kaynak için bekliyor / canlı / eski / bağlantı yok durumu. Kabul edilen, reddedilen, tekrar eden ve geçersiz ölçüm sayaçları, akışın saat eşlemesi olup olmadığı |
-| Verinin kaynağı | `SIMULATED` / `REPLAY` rozeti her zaman görünür. Oynatılan kayıt `recorded_origin` bilgisini korur. Canlı olmayan veride sürekli bir uyarı bandı durur |
+| Verinin kaynağı | Üst çubukta `MOCK SIMULATION` / `REPLAY` etiketi her zaman görünür, OFF/ON karşılaştırmasında `SIMULATED` etiketi var. Oynatılan kayıt `recorded_origin` bilgisini korur |
 | Deneme kaydı | Kayıt başlatılır ve durdurulur, her deneme ayrı bir klasöre yazılır. Ham veri, normalize veri, olaylar ve özet ayrı dosyalarda |
 | Metrikler | Tepe \|x\| ve zaman ağırlıklı RMS. Boşlukları hesaba katan kapsama oranı ve kabul eşiği |
 | OFF/ON karşılaştırması | Mock modda her kare aynı taban örneğinden stabilizör kapalı ve açık olarak hesaplanır ve canlı veriyle birlikte gelir. Akış durursa karşılaştırma da durur. Kat başına kayan pencere ve koşu boyu azalma gösterilir, formül tahmini "formül" diye etiketlenir. Kayıtlı denemelerde taban girdisi bağlamıyla `reduction_pct` ve karşılaştırılabilirlik uyarıları |
@@ -91,7 +91,7 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 
 ## Bağımsız test
 
-Ders her modülün kendi başına çalışmasını ve değerlendirilmesini istiyor. Modül 4 bunu
+Ders her modülün kendi başına çalışmasını ve değerlendirilmesini istiyor. Digital Twin and Analytics bunu
 yapabiliyor, çünkü denenmesi için sensör gerekmiyor. Doğru cevabı önceden bilinen bir
 girdi yeterli.
 
@@ -238,5 +238,5 @@ dosyaları.
 2. ve 3. maddeler bağımsız test paketinin ulaşamadığı tek doğrulama planı maddeleri,
 çünkü ikisi de bir üretici değil gerçek bir kaynak gerektiriyor.
 
-Kapsam sınırı değişmedi: Modül 4 gecikmeye duyarlı motor döngüsünü asla çalıştırmaz.
+Kapsam sınırı değişmedi: Digital Twin and Analytics gecikmeye duyarlı motor döngüsünü asla çalıştırmaz.
 Kamera, sunucu ve panel bağlı değilken Modül 1 kendi başına çalışabilmelidir.

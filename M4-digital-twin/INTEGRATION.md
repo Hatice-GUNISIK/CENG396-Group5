@@ -1,4 +1,4 @@
-# Module 4 integration notes
+# Digital Twin and Analytics - integration notes
 
 Working notes for the implementation that landed on 25 November 2026. Assumptions
 are recorded here so another module team can correct them instead of discovering
@@ -6,14 +6,14 @@ them in a demo.
 
 ## 0. Two operating modes (decided 30 November 2026)
 
-Module 4 runs in one of two modes. They must never be confused on screen, in a
+Digital Twin and Analytics runs in one of two modes. They must never be confused on screen, in a
 recording, or in a report.
 
 | | **Mock simulation** | **Live** |
 |---|---|---|
 | Base input | generated test waveform (11 to choose from) | whatever the producers measure |
 | Stabilizer | simulated (gain 0.85 and 40 ms latency by default, adjustable) | the real Module 1 controller |
-| Faults | switched on by hand; injected at the producer-record level, so Module 4 handles them exactly as it would a real one | real ones only |
+| Faults | switched on by hand; injected at the producer-record level, so Digital Twin and Analytics handles them exactly as it would a real one | real ones only |
 | OFF/ON comparison | identical input, both states computed per frame and streamed live | two recorded trials; base input will differ, so transmissibility is the fair figure |
 | Origin label | `MOCK SIMULATION`, standing amber banner | `LIVE`, no banner |
 | Select with | default, or `--waveform …` | `--live --m3 HOST:PORT [--m1 …] [--m2 …]` |
@@ -140,9 +140,9 @@ Rules a live adapter must keep:
   bad frame must not stop the stream.
 - Keep the raw record so the recorder can log it verbatim.
 
-## 5. Repository observations worth fixing (outside Module 4)
+## 5. Repository observations worth fixing (outside Digital Twin and Analytics)
 
-Found while auditing; none of these were changed, since Module 4 owns only
+Found while auditing; none of these were changed, since Digital Twin and Analytics owns only
 `M4-digital-twin/`:
 
 1. The root `README.md` declares `m1-control/`, `m2-imu/`, `m3-vision/`,

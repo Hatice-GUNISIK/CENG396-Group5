@@ -1,14 +1,14 @@
-"""Independent test scenarios for Module 4.
+"""Independent test scenarios for Digital Twin and Analytics.
 
 Each scenario drives the SIMULATED source through the real ingestion path -
 validation, normalization, clock mapping, bounded buffers, deduplication,
-health and metrics - with no camera, no IMU and no actuator attached. Module 4
+health and metrics - with no camera, no IMU and no actuator attached. Digital Twin and Analytics
 can therefore be demonstrated and judged on its own, which is what the course
 asks of each module.
 
 A scenario states what it expects BEFORE it runs. Where the waveform has a
 closed-form peak or RMS, the expectation is that exact number, so a passing
-check means Module 4's arithmetic agrees with mathematics, not with itself.
+check means Digital Twin and Analytics' arithmetic agrees with mathematics, not with itself.
 Where a fault is injected, the expectation is the handling behaviour the design
 promises: a gap rather than a zero, an excluded sample rather than a silent one,
 a visible counter rather than a quiet drop.

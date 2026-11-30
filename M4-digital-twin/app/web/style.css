@@ -1,4 +1,4 @@
-/* STRATA Module 4 dashboard.
+/* STRATA Digital Twin and Analytics dashboard.
    Two themes from one set of custom properties. Colour carries meaning only:
    provenance, severity and channel identity. Everything else is spacing. */
 
@@ -93,6 +93,10 @@ h2 .unit,h2 .scale,h3 .unit{text-transform:none;letter-spacing:0;font-weight:400
   border-bottom:1px solid var(--warn-line);
 }
 .banner.hidden{display:none}
+.pauseBand{margin:0;padding:.55rem 1.1rem;text-align:center;font-size:1rem;font-weight:750;
+  letter-spacing:.08em;background:var(--accent);color:#fff;position:sticky;top:0;z-index:5}
+html[data-theme="dark"] .pauseBand{color:#0e1218}
+.pauseBand.hidden{display:none}
 .banner.stale{background:var(--bad);color:#fff;border-bottom-color:var(--bad);font-weight:600}
 .hint.error{color:var(--bad);font-weight:600}
 .hint.error:empty{display:none}
@@ -126,12 +130,7 @@ h2 .unit,h2 .scale,h3 .unit{text-transform:none;letter-spacing:0;font-weight:400
 .twinWrap{position:relative;width:fit-content;max-width:100%;margin:0 auto}
 svg#structure{display:block;height:340px;width:auto;max-width:100%;
   background:var(--plot);border:1px solid var(--line);border-radius:8px}
-.pausedBadge{position:absolute;top:10px;left:10px;font-size:.7rem;font-weight:750;
-  letter-spacing:.08em;padding:.2rem .55rem;border-radius:6px;
-  background:var(--accent);color:#fff}
-html[data-theme="dark"] .pausedBadge{color:#0e1218}
-.pausedBadge.hidden{display:none}
-.icon.play.paused{background:var(--accent);border-color:var(--accent);color:#fff}
+html[data-theme="dark"] .icon.play.paused{background:var(--accent);border-color:var(--accent);color:#fff}
 html[data-theme="dark"] .icon.play.paused{color:#0e1218}
 .icon:disabled{opacity:.35;cursor:not-allowed}
 .chip.paused{border-color:var(--accent);color:var(--accent);font-weight:700}
@@ -165,7 +164,7 @@ canvas{width:100%;display:block;background:var(--plot);
 /* The live values change every frame. A grid whose column count depends only
    on the box width, plus fixed-width numbers, keeps the rows from re-wrapping
    (and the panel from growing and shrinking) as the digits change. */
-.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(162px,1fr));
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));
   gap:.25rem .8rem;margin-top:.5rem;font-size:.74rem;color:var(--muted)}
 .legend span,.legend label{display:flex;align-items:center;gap:.33rem;white-space:nowrap;min-width:0}
 .legend label{cursor:pointer;user-select:none}
@@ -249,6 +248,16 @@ html[data-theme="dark"] .tag{color:#0e1218}
 .headline .match{color:var(--ok)} .headline .nomatch{color:var(--warn)}
 body.focus #abChart{height:18vh;min-height:130px}
 body.focus #abTrend{height:13vh;min-height:100px}
+/* At medium widths the numbers move under the two models, so the models get
+   the room and the numbers sit side by side instead of in a tall column. */
+@container main (max-width:1180px){
+  .abGrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .abNumbers{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    gap:.55rem 1.2rem;align-items:start}
+  .abNumbers>.headline{grid-row:span 2}
+  .abNumbers>.hint,.abNumbers>.same{grid-column:1 / -1}
+  .abView svg{max-height:330px}
+}
 @media (max-width:980px){.abGrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .abNumbers{grid-column:1 / -1}}
 @media (max-width:620px){.abGrid{grid-template-columns:minmax(0,1fr)}}
@@ -258,14 +267,16 @@ body.focus #abTrend{height:13vh;min-height:100px}
   border-radius:var(--radius);box-shadow:var(--shadow)}
 .drawer>summary{
   cursor:pointer;list-style:none;padding:.65rem 1.1rem;display:flex;
-  align-items:center;justify-content:space-between;gap:.6rem;
+  align-items:center;justify-content:flex-start;gap:.6rem;
   font-size:.72rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;
   color:var(--muted);
 }
 .drawer>summary::-webkit-details-marker{display:none}
 .drawer>summary::before{content:"▸";margin-right:.45rem;font-size:.7rem;transition:none}
 .drawer[open]>summary::before{content:"▾"}
-.drawerHint{text-transform:none;letter-spacing:0;font-weight:400;font-size:.72rem}
+.drawerHint{text-transform:none;letter-spacing:0;font-weight:400;font-size:.72rem;
+  margin-left:auto;text-align:right}
+.drawerHint.ok{color:var(--ok)}
 .drawerHint.warn{color:var(--warn)} .drawerHint.bad{color:var(--bad)}
 .drawerBody{padding:0 1.1rem 1rem;border-top:1px solid var(--line)}
 .drawerBody h3{margin-top:1rem}
@@ -300,6 +311,7 @@ body.focus #abTrend{height:13vh;min-height:100px}
 .field{display:flex;flex-direction:column;gap:.2rem;margin-bottom:.5rem;min-width:0}
 .field>span{font-size:.68rem;color:var(--muted);letter-spacing:.02em}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;align-items:end}
+.pair.wideFirst{grid-template-columns:1.5fr 1fr}
 input,select,button{
   font:inherit;font-size:.82rem;padding:.36rem .5rem;border-radius:7px;
   border:1px solid var(--line-2);background:var(--panel-2);color:var(--ink);

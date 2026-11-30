@@ -108,7 +108,7 @@ class TrialRecorder:
             "recorded_origin": self.recorded_origin,
             "control_mode": self.control_mode,
             "started_utc": self.started_wall.isoformat(),
-            "module": "M4 Digital Twin & Analytics",
+            "module": "Digital Twin and Analytics",
             "note": (
                 "Control mode is taken from the configured source, not from a UI "
                 "button. UNKNOWN is not OFF."
@@ -331,7 +331,7 @@ def render_report(summary: dict, metrics) -> str:
         )
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>STRATA M4 trial {_escape(summary.get('trial_id', 'unknown'))}</title>
+<title>STRATA Digital Twin and Analytics trial {_escape(summary.get('trial_id', 'unknown'))}</title>
 <style>
 body{{font:14px/1.5 system-ui,sans-serif;margin:2rem;color:#111;max-width:60rem}}
 h1{{font-size:1.4rem;margin-bottom:.2rem}} .sub{{color:#555;margin-bottom:1.5rem}}
@@ -342,7 +342,7 @@ dl{{display:grid;grid-template-columns:14rem 1fr;gap:.25rem 1rem}}
 dt{{color:#555}} .warn{{background:#fff4e5;border-left:4px solid #d08700;padding:.75rem 1rem;margin:1rem 0}}
 .foot{{color:#666;font-size:.85rem;margin-top:2rem;border-top:1px solid #ddd;padding-top:.75rem}}
 </style></head><body>
-<h1>STRATA &middot; Module 4 trial report</h1>
+<h1>STRATA &middot; Digital Twin and Analytics trial report</h1>
 <div class="sub">Trial <strong>{_escape(summary.get('trial_id', 'unknown'))}</strong>
 &middot; data origin <strong>{_escape(origin_label)}</strong>
 &middot; reported control mode <strong>{_escape(summary.get('control_mode', 'UNKNOWN'))}</strong></div>

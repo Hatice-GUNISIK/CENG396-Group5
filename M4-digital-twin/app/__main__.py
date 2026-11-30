@@ -91,7 +91,7 @@ def main(argv=None) -> int:
 
     server = DashboardServer(config, verbose=args.verbose)
     origin = {"simulated": "MOCK SIMULATION", "replay": "REPLAY", "live": "LIVE"}[config.source_mode]
-    print(f"STRATA Module 4 dashboard  ->  http://{config.host}:{config.port}")
+    print(f"STRATA Digital Twin and Analytics dashboard  ->  http://{config.host}:{config.port}")
     print(f"  data origin : {origin}" + ("" if origin == "LIVE"
           else "  (no physical measurement is claimed)"))
     if config.source_mode == "live":

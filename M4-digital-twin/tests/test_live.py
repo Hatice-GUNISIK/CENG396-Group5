@@ -128,7 +128,11 @@ class LiveModeTests(unittest.TestCase):
         self.assertIn("not JSON", reasons)
 
     def test_producer_states_are_reported(self):
-        states = {s["key"]: s for s in self.pipeline.status()["producers"]}
+        # The producer accepting the socket and the client marking itself
+        # connected are two steps; wait for the second instead of racing it.
+        producers = lambda: {s["key"]: s for s in self.pipeline.status()["producers"]}
+        self.assertTrue(wait_for(lambda: producers()["m3"]["state"] == "connected"))
+        states = producers()
         self.assertEqual(states["m3"]["state"], "connected")
         self.assertEqual(states["m3"]["contract"], "ready")
         self.assertEqual(states["m1"]["contract"], "pending agreement")

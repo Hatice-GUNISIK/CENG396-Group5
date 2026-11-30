@@ -3,10 +3,10 @@
 Every waveform here is invented software test input. None of it models the
 physical STRATA structure, and none of it is a measurement.
 
-The point of several waveforms is independence: Module 4 can be tested on its
+The point of several waveforms is independence: Digital Twin and Analytics can be tested on its
 own, with no camera, no IMU and no actuator, against inputs whose correct peak
 and RMS are known in closed form. A metric that disagrees with the closed-form
-value is a bug in Module 4, not a property of the hardware.
+value is a bug in Digital Twin and Analytics, not a property of the hardware.
 
 Closed-form values over an integer number of cycles, zero mean:
 

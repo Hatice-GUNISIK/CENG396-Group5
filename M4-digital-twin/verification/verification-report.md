@@ -1,19 +1,19 @@
-# STRATA Module 4 - independent verification report
+# STRATA Digital Twin and Analytics - independent verification report
 
 **Result: PASS** - 56 of 56 checks passed across 18 scenarios, plus the OFF/ON comparison pair.
 
-- Generated: 2026-11-30 17:20:01 UTC
-- Module 4 version: 0.5.0
+- Generated: 2026-11-30 19:55:16 UTC
+- Version: 0.5.0
 - Python 3.13.18 on Linux 6.18.44-fc-v880 (x86_64)
 - Acceptance policy: max analysis gap 250 ms, minimum coverage 0.60, stale after 750 ms
 
 ## What this report does and does not establish
 
-Every scenario runs Module 4 alone: no camera, no IMU, no actuator. The input
+Every scenario runs Digital Twin and Analytics alone: no camera, no IMU, no actuator. The input
 is a generated waveform whose correct peak and RMS are known in closed form,
 pushed through the same validation, normalization, clock mapping, buffering,
 deduplication and metric code the live dashboard uses. A failing check is a
-defect in Module 4's software, not a property of the hardware.
+defect in Digital Twin and Analytics' software, not a property of the hardware.
 
 Nothing here measures the physical demonstrator. No value in this report is
 evidence about base isolation, structural response, or whether active

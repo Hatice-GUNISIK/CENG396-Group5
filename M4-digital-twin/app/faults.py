@@ -2,11 +2,11 @@
 
 Faults are deliberately separate from waveforms, so any waveform can be run
 with any combination of faults. Each fault reproduces a failure the producers
-are expected to deliver in the field, named after the behaviour Module 4 must
+are expected to deliver in the field, named after the behaviour Digital Twin and Analytics must
 show when it happens.
 
 Nothing here simulates a hardware defect in a useful engineering sense. It
-exercises Module 4's handling: a lost marker must become a gap, a saturated
+exercises Digital Twin and Analytics' handling: a lost marker must become a gap, a saturated
 IMU sample must be excluded from metrics, a silent source must go stale.
 """
 

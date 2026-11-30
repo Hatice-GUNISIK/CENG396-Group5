@@ -1,6 +1,6 @@
-# Directive for Module 2 (IMU sensors): output contract for Module 4
+# Directive for Module 2 (IMU sensors): output contract for Digital Twin and Analytics
 
-**From:** Module 4 (Digital Twin & Analytics), STRATA, CENG396 Group 5
+**From:** Digital Twin and Analytics, STRATA, CENG396 Group 5
 **To:** Module 2 (IMU sensors), and any assistant implementing Module 2's software
 **Status:** proposal v1, 30 November 2026. Field names may be negotiated. The
 timing rules in section 3 are not negotiable, because synchronization depends on them.
@@ -10,13 +10,13 @@ timing rules in section 3 are not negotiable, because synchronization depends on
 ## 0. Instructions to the implementer (read first)
 
 You are implementing the **output side** of Module 2: the software that reads four
-accelerometers and streams their readings to Module 4 over the network.
+accelerometers and streams their readings to Digital Twin and Analytics over the network.
 
 - Implement exactly what this document specifies. Where it says **MUST**, do not
   substitute an alternative. Where it says **SHOULD**, do it unless the hardware
   makes it impossible, and then say so in the status record (section 6).
-- **Do not modify any other module's code.** Module 4 adapts to this contract; you
-  do not need to edit Module 4.
+- **Do not modify any other module's code.** Digital Twin and Analytics adapts to this contract; you
+  do not need to edit Digital Twin and Analytics.
 - **Do not invent measurements.** If a value cannot be read, send `null` with a
   reason. Never send `0`, the previous value, or an interpolated value in its place.
 - **Do not post-process silently.** No integration to velocity or displacement, no
@@ -29,9 +29,9 @@ accelerometers and streams their readings to Module 4 over the network.
 
 ## 1. Purpose
 
-Module 4 shows a live digital twin of a 3-storey model building on an actively
+Digital Twin and Analytics shows a live digital twin of a 3-storey model building on an actively
 stabilized base. Module 3 (camera) supplies **displacement**; Module 2 supplies
-**acceleration**. Module 4 can compare floors, and compare acceleration with
+**acceleration**. Digital Twin and Analytics can compare floors, and compare acceleration with
 camera displacement, only if every Module 2 sample has a timestamp it can map onto
 one shared trial timeline. That is the main point of this contract.
 
@@ -71,7 +71,7 @@ Mounting requirements:
 3. **MUST: timestamp at acquisition.** Take `t_ms` when the sensor is read, not
    when the line is sent. Network or buffering delay must not shift it.
 4. **MUST: sequence number.** `sequence` is an integer that increases by exactly 1 per
-   acquisition cycle, starting from 0 when the stream starts. Module 4 uses it to
+   acquisition cycle, starting from 0 when the stream starts. Digital Twin and Analytics uses it to
    detect lost, repeated and reordered samples. Never reuse a value in one session.
 5. **MUST: resolution.** Send `t_ms` with at least 0.1 ms resolution, as a decimal
    number (e.g. `183420.512`).
@@ -79,18 +79,18 @@ Mounting requirements:
    preferred) and report it in the status record.
 7. **MUST: sync tap support.** At the start of each trial the operator strikes
    the base once, sharply. You need not detect it. Just do not filter or rate-limit
-   it away: the spike must appear in the raw stream with its true `t_ms`. Module 4
+   it away: the spike must appear in the raw stream with its true `t_ms`. Digital Twin and Analytics
    aligns the IMU clock to the camera clock with this spike.
 8. **SHOULD: time query.** On receiving the line
    `{"type":"time_request","nonce":"<string>"}` from the client, reply immediately with
    `{"type":"time_reply","nonce":"<same string>","t_ms":<current device t_ms>}`.
-   Module 4 uses the round trip to estimate the clock offset and its uncertainty.
+   Digital Twin and Analytics uses the round trip to estimate the clock offset and its uncertainty.
    If you cannot implement this, the sync tap (rule 7) is the fallback.
 
 ## 4. Transport
 
 1. **MUST:** TCP **server** listening on a configurable host and port, **default port
-   5002**. Module 4 connects as a client and reconnects on its own if the
+   5002**. Digital Twin and Analytics connects as a client and reconnects on its own if the
    connection drops.
 2. **MUST:** newline-delimited JSON (NDJSON). One JSON object per line, UTF-8,
    terminated by `\n`. No pretty-printing and no multi-line objects. A line must be
@@ -245,9 +245,9 @@ Also verify by hand on the hardware:
 5. **Disconnect the client** and reconnect it. Acquisition keeps running and the new
    connection receives a `status` record first.
 
-## 10. Report back to Module 4
+## 10. Report back to Digital Twin and Analytics
 
-When done, send Module 4:
+When done, send Digital Twin and Analytics:
 
 - the host and port the producer listens on
 - the sample rate actually achieved

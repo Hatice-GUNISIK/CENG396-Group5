@@ -1,4 +1,4 @@
-/* STRATA Module 4 dashboard.
+/* STRATA Digital Twin and Analytics dashboard.
  *
  * Measured values only. A missing or invalid reading is drawn as a gap and
  * labelled unavailable; it is never replaced by zero or by the last known value
@@ -19,12 +19,21 @@ const CHANNEL_VAR = {
   floor2_accel_x: "--c-f2", roof_accel_x: "--c-f3",
 };
 const PRETTY = {
-  BASE: "base", FLOOR_1: "floor 1", FLOOR_2: "floor 2", FLOOR_3: "floor 3",
+  BASE: "base", FLOOR_1: "floor 1", FLOOR_2: "floor 2", FLOOR_3: "roof",
   stage_relative_x: "stage", base_accel_x: "base accel", stage_accel_x: "stage accel",
   floor1_accel_x: "floor 1 accel", floor2_accel_x: "floor 2 accel", roof_accel_x: "roof accel",
 };
 const FAULT_IDS = ["fault_marker_loss", "fault_reference_loss", "fault_imu_dropout",
   "fault_imu_saturation", "fault_duplicates", "fault_unmapped_imu_clock"];
+// The acceleration chart's legend already says "acceleration" in its title, so
+// there the layer name alone is enough and the rows stay short.
+const SHORT_ACCEL = { base_accel_x: "base", stage_accel_x: "stage", floor1_accel_x: "floor 1",
+  floor2_accel_x: "floor 2", roof_accel_x: "roof" };
+const unitText = (unit) => (unit === "m/s2" ? "m/s²" : unit || "");
+// Reasons the sources report, in words an observer understands.
+const REASON_TEXT = { reference_lost: "no camera reference", missing: "marker lost",
+  occluded: "marker hidden", saturated: "sensor saturated", unspecified: "no data" };
+const reasonText = (reason) => REASON_TEXT[reason] || (reason || "no data").replace(/_/g, " ");
 const MAX_POINTS = 3000;
 const GAP_MS = 250;   // longer than this between samples is a gap, never a line
 const STORE_KEY = "strata-m4-ui";
@@ -169,6 +178,12 @@ function redrawCharts() {
 }
 
 /* ---------------------------------------------------------------- charts */
+// "-0" on an axis reads like a sign error; anything that rounds to zero is 0.
+function axisNumber(value, digits) {
+  const text = value.toFixed(digits);
+  return Number(text) === 0 ? (0).toFixed(digits) : text;
+}
+
 function drawChart(canvas, entries, unit) {
   const ctx = canvas.getContext("2d");
   const ratio = window.devicePixelRatio || 1;
@@ -225,7 +240,7 @@ function drawChart(canvas, entries, unit) {
     const value = vMin + (span * i) / 4;
     const y = Math.round(yOf(value)) + 0.5;
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke();
-    ctx.fillText(value.toFixed(digits), 4, y + 3);
+    ctx.fillText(axisNumber(value, digits), 4, y + 3);
   }
   if (vMin < 0 && vMax > 0) {
     ctx.strokeStyle = palette.axis;
@@ -261,6 +276,18 @@ function drawChart(canvas, entries, unit) {
     ctx.fillRect(x0, pad.t, Math.max(2, x1 - x0), plotH);
     ctx.globalAlpha = 1;
   }
+  // Say what a shaded band means while one is on screen.
+  // It goes between the two footer labels, in the longest wording that fits.
+  if (missing.length) {
+    const left = pad.l + ctx.measureText(`${((tMax - tMin) / 1000).toFixed(0)} s · ${unit}`).width + 14;
+    const right = width - pad.r - ctx.measureText(stamp).width - 14;
+    const note = ["shaded band = no data from the channel of that colour",
+      "shaded = no data", ""].find((text) => ctx.measureText(text).width <= right - left);
+    if (note) {
+      ctx.fillStyle = palette.warn;
+      ctx.fillText(note, left + (right - left - ctx.measureText(note).width) / 2, height - 6);
+    }
+  }
 
   for (const entry of entries) {
     ctx.strokeStyle = palette.channel[entry.channel] || palette.muted;
@@ -294,10 +321,10 @@ function renderLegend(node, entries) {
   if (node.dataset.keys !== keys) {
     node.dataset.keys = keys;
     node.innerHTML = entries.map((entry) => {
-      const name = PRETTY[entry.channel] || entry.channel;
+      const name = SHORT_ACCEL[entry.channel] || PRETTY[entry.channel] || entry.channel;
       return `<label data-ch="${entry.channel}" title="show or hide ${name} in the chart">
-        <input type="checkbox" class="lgToggle"><i></i>${name}
-        <b></b><span class="unit">${entry.unit}</span></label>`;
+        <input type="checkbox" class="lgToggle"><i></i><span class="nm">${name}</span>
+        <b></b><span class="unit">${unitText(entry.unit)}</span></label>`;
     }).join("");
   }
   for (const entry of entries) {
@@ -310,8 +337,9 @@ function renderLegend(node, entries) {
     const last = entry.points.length ? entry.points[entry.points.length - 1] : null;
     const value = item.querySelector("b");
     const known = last && last.v !== null;
-    value.textContent = known ? signed(last.v, 2) : "n/a";
+    value.textContent = known ? signed(last.v, 2) : "no data";
     value.classList.toggle("na", !known);
+    item.querySelector(".unit").style.visibility = known ? "" : "hidden";
   }
 }
 
@@ -469,8 +497,8 @@ function renderValues(state) {
     const frame = channel.reference_frame === "base_relative" ? "vs base"
       : channel.reference_frame === "configured_sensor_x" ? "sensor x" : "";
     const body = known
-      ? `<span class="num">${signed(channel.last_value, 2)}<small>${channel.unit}</small></span>`
-      : `<span class="num gone">${channel.last_reason || "unavailable"}</span>`;
+      ? `<span class="num">${signed(channel.last_value, 2)}<small>${unitText(channel.unit)}</small></span>`
+      : `<span class="num gone">${reasonText(channel.last_reason)}</span>`;
     return `<li><span class="name"><i class="swatch" style="background:${color}"></i>
       ${name}${frame ? ` <span class="frame">${frame}</span>` : ""}</span>${body}</li>`;
   }).join("");
@@ -545,14 +573,27 @@ function renderEvents(payload) {
 }
 
 /* -------------------------------------------------------------- top bar */
-function renderChips(payload, health) {
+/* Data that is missing even though its source is live: a lost marker, a lost
+ * camera reference, a saturated sensor. The source health alone would call
+ * that "nominal". */
+function missingData(state) {
+  const gone = (state && state.channels || []).filter((c) => !c.last_valid);
+  if (!gone.length) return [];
+  const cameraLost = gone.filter((c) => c.last_reason === "reference_lost");
+  const notes = [];
+  if (cameraLost.length) notes.push("camera reference lost");
+  const rest = gone.filter((c) => c.last_reason !== "reference_lost");
+  for (const c of rest) notes.push(`${PRETTY[c.channel] || c.channel}: ${reasonText(c.last_reason)}`);
+  return notes;
+}
+
+function renderChips(payload, health, state) {
   const origin = el("chipOrigin");
   const originLabel = payload.data_origin === "SIMULATED" ? "MOCK SIMULATION" : payload.data_origin;
   origin.textContent = payload.recorded_origin
     ? `${originLabel} · recorded ${payload.recorded_origin}`
     : originLabel;
   origin.className = `chip chip-origin${payload.data_origin === "LIVE" ? " live" : ""}`;
-  el("banner").classList.toggle("hidden", payload.data_origin === "LIVE");
 
   const control = el("chipControl");
   control.textContent = `control ${payload.control_mode} (reported)`;
@@ -574,9 +615,11 @@ function renderChips(payload, health) {
   streams.className = "chip" + (bad ? " bad"
     : (stale || unmapped || !health.length) ? " warn" : " ok");
 
+  const gaps = missingData(state);
   const hint = el("drawerHint");
-  hint.textContent = notes.length ? notes.join(" · ") : "all sources nominal";
-  hint.className = "drawerHint" + (bad ? " bad" : (stale || unmapped) ? " warn" : "");
+  const all = [...notes, ...gaps];
+  hint.textContent = all.length ? all.join(" · ") : "all sources live, all channels have data";
+  hint.className = "drawerHint" + (bad ? " bad" : all.length ? " warn" : " ok");
 
   const trial = el("chipTrial");
   if (payload.recording) {
@@ -872,7 +915,7 @@ function drawAbChart() {
     const y = Math.round(yOf(v)) + 0.5;
     ctx.strokeStyle = v === 0 ? palette.axis : palette.grid;
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke();
-    ctx.fillText(v.toFixed(vMax >= 20 ? 0 : 1), 4, y + 3);
+    ctx.fillText(axisNumber(v, vMax >= 20 ? 0 : 1), 4, y + 3);
   }
   ctx.fillText(`${AB_SPAN_MS / 1000} s · mm`, pad.l, height - 6);
   const stamp = `t = ${(tMax / 1000).toFixed(1)} s`;
@@ -926,18 +969,20 @@ const mmText = (v) => v === null || v === undefined ? "—" : v.toFixed(2);
 function abFreshness(health) {
   const last = abBuf && abBuf.t.length ? abBuf.t[abBuf.t.length - 1] : null;
   const at = last === null ? "" : ` at t = ${(last / 1000).toFixed(1)} s`;
-  if (!streamUp) return { text: `frozen${at} — stream disconnected`, klass: "bad", frozen: true };
+  if (!streamUp) return { text: `frozen${at} — stream disconnected`, klass: "bad", frozen: true, dim: true };
   if (status && status.playback && status.playback.paused) {
-    return { text: `paused${at}`, klass: "paused", frozen: true };
+    // A pause is the operator's choice: the picture stays in full colour and
+    // the band at the top says it is paused.
+    return { text: `paused${at}`, klass: "paused", frozen: true, dim: false };
   }
   const cv = (health || []).find((h) => h.source === "cv_sim");
   if (!cv || cv.state !== "live") {
     return { text: `frozen${at} — no camera frames (${cv ? cv.state : "waiting"})`,
-             klass: "bad", frozen: true };
+             klass: "bad", frozen: true, dim: true };
   }
-  if (last === null) return { text: "waiting for the first frames…", klass: "", frozen: true };
+  if (last === null) return { text: "waiting for the first frames…", klass: "", frozen: true, dim: false };
   if (performance.now() - abArrivedAt > 1500) {
-    return { text: `frozen${at} — no new OFF/ON frames`, klass: "bad", frozen: true };
+    return { text: `frozen${at} — no new OFF/ON frames`, klass: "bad", frozen: true, dim: true };
   }
   return { text: `following the live stream · t = ${(last / 1000).toFixed(1)} s`, klass: "ok",
            frozen: false };
@@ -951,7 +996,7 @@ function renderAbNumbers(fresh) {
   let big;
   if (roofNow.warming) big = `<div class="big na">collecting…</div>`;
   else if (roofNow.pct === null) big = `<div class="big na">no roof data</div>`;
-  else big = `<div class="big${roofNow.pct < 0 ? " worse" : ""}${fresh.frozen ? " frozen" : ""}">${pctText(roofNow.pct)}</div>`;
+  else big = `<div class="big${roofNow.pct < 0 ? " worse" : ""}${fresh.dim ? " frozen" : ""}">${pctText(roofNow.pct)}</div>`;
 
   const predicted = abModel.predicted_reduction_pct;
   let model = `<br><span class="formula">formula: ${abModel.prediction_note}</span>`;
@@ -1015,7 +1060,7 @@ function renderAb(payload, newData) {
   const state = el("abState");
   state.textContent = fresh.text;
   state.className = `abState ${fresh.klass}`;
-  el("abSection").classList.toggle("frozen", fresh.frozen);
+  el("abSection").classList.toggle("frozen", fresh.dim);
   el("abCaveat").textContent = `${model.caveat} Mock controller: gain ${model.control_gain}, `
     + `latency ${model.control_latency_ms} ms. Input: ${model.waveform}; faults: ${model.faults}.`;
   if (!abBuf || !abBuf.t.length) { renderAbNumbers(fresh); return; }
@@ -1068,7 +1113,7 @@ function repaint(payload) {
 
   ingest(payload.points || []);
   const newAb = ingestAb(payload.ab_points || []);
-  renderChips(status, payload.health);
+  renderChips(status, payload.health, payload.state);
   renderControls(status);
   renderPlayback(status);
   renderStructure(payload.state);
@@ -1155,7 +1200,7 @@ function connect() {
 
 /* -------------------------------------------------------- pause / resume */
 let pauseHeldUntil = 0;     // ignore stream frames sent before the server answered
-let badgeNoteUntil = 0;
+let bandNoteUntil = 0;       // a short note in the pause band, e.g. "cannot pause"
 
 function latestTime() {
   let t = -Infinity;
@@ -1173,12 +1218,14 @@ function showPaused(paused, pausable) {
   button.disabled = !pausable;
   button.title = !pausable ? "Canlı veri duraklatılamaz"
     : paused ? "Devam et (Space)" : "Duraklat (Space)";
-  if (performance.now() < badgeNoteUntil) return;
-  const badge = el("pausedBadge");
-  badge.classList.toggle("hidden", !paused);
+  if (performance.now() < bandNoteUntil) return;
+  // A pause has to be obvious from the back of a room, so it is a band
+  // across the top of the page.
+  const band = el("pauseBand");
+  band.classList.toggle("hidden", !paused);
   if (paused) {
     const t = latestTime();
-    badge.textContent = `❚❚ PAUSED${t === null ? "" : ` · t = ${(t / 1000).toFixed(2)} s`} · Space to resume`;
+    band.textContent = `❚❚  PAUSED${t === null ? "" : ` at t = ${(t / 1000).toFixed(2)} s`}  ·  press Space to continue`;
   }
 }
 
@@ -1191,11 +1238,11 @@ function renderPlayback(payload) {
 async function togglePause() {
   const playback = (status && status.playback) || {};
   if (!playback.pausable) {
-    const badge = el("pausedBadge");
-    badge.textContent = "live data cannot be paused";
-    badge.classList.remove("hidden");
-    badgeNoteUntil = performance.now() + 1800;
-    setTimeout(() => { if (performance.now() >= badgeNoteUntil) badge.classList.add("hidden"); }, 1900);
+    const band = el("pauseBand");
+    band.textContent = "live data cannot be paused: the other modules keep running";
+    band.classList.remove("hidden");
+    bandNoteUntil = performance.now() + 1800;
+    setTimeout(() => { if (performance.now() >= bandNoteUntil) band.classList.add("hidden"); }, 1900);
     return;
   }
   const want = !el("pauseToggle").classList.contains("paused");
@@ -1319,7 +1366,12 @@ function wire() {
   el("focusToggle").addEventListener("click", () =>
     setFocus(!document.body.classList.contains("focus")));
   window.addEventListener("keydown", (event) => {
-    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName);
+    // Only fields that take text keep Space and F for themselves. A focused
+    // checkbox or button does not: after ticking a fault, Space must pause,
+    // not untick the fault again.
+    const target = event.target;
+    const typing = target.tagName === "TEXTAREA" || target.tagName === "SELECT"
+      || (target.tagName === "INPUT" && !["checkbox", "radio", "button", "submit"].includes(target.type));
     if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "f") setFocus(!document.body.classList.contains("focus"));
     if (event.code === "Space" || event.key === " ") {

@@ -1,9 +1,9 @@
-"""STRATA Module 4 - Digital Twin & Analytics.
+"""STRATA Digital Twin and Analytics.
 
 Local, dependency-free observation and analysis application for the STRATA
 one-axis active base-isolation demonstrator.
 
-Module 4 is strictly downstream. It never issues a motor command and never
+Digital Twin and Analytics is strictly downstream. It never issues a motor command and never
 participates in Module 1's closed-loop control.
 """
 

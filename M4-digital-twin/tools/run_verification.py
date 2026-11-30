@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Module 4's independent test suite and write an acceptance report.
+"""Run Digital Twin and Analytics' independent test suite and write an acceptance report.
 
     python3 tools/run_verification.py
     python3 tools/run_verification.py --out ~/strata-trials/verification
@@ -12,7 +12,7 @@ buffering and metric code the live dashboard uses, and compares the result with
 an expectation stated before the run - a closed-form value where the waveform
 has one.
 
-What this report can establish: that Module 4's data handling and arithmetic are
+What this report can establish: that Digital Twin and Analytics' data handling and arithmetic are
 correct. What it cannot: anything about the physical demonstrator. No measurement
 of the real structure appears here.
 """
@@ -129,13 +129,13 @@ def render_markdown(results, off_on, acceptance, env) -> str:
     verdict = "PASS" if not failed and off_on["passed"] else "FAIL"
 
     lines = [
-        "# STRATA Module 4 - independent verification report",
+        "# STRATA Digital Twin and Analytics - independent verification report",
         "",
         f"**Result: {verdict}** - {passed_checks} of {total_checks} checks passed "
         f"across {len(results)} scenarios, plus the OFF/ON comparison pair.",
         "",
         f"- Generated: {env['generated_utc']}",
-        f"- Module 4 version: {env['module_version']}",
+        f"- Version: {env['module_version']}",
         f"- Python {env['python']} on {env['platform']}",
         f"- Acceptance policy: max analysis gap {acceptance.max_analysis_gap_ms:g} ms, "
         f"minimum coverage {acceptance.min_coverage:.2f}, "
@@ -143,11 +143,11 @@ def render_markdown(results, off_on, acceptance, env) -> str:
         "",
         "## What this report does and does not establish",
         "",
-        "Every scenario runs Module 4 alone: no camera, no IMU, no actuator. The input",
+        "Every scenario runs Digital Twin and Analytics alone: no camera, no IMU, no actuator. The input",
         "is a generated waveform whose correct peak and RMS are known in closed form,",
         "pushed through the same validation, normalization, clock mapping, buffering,",
         "deduplication and metric code the live dashboard uses. A failing check is a",
-        "defect in Module 4's software, not a property of the hardware.",
+        "defect in Digital Twin and Analytics' software, not a property of the hardware.",
         "",
         "Nothing here measures the physical demonstrator. No value in this report is",
         "evidence about base isolation, structural response, or whether active",
@@ -363,7 +363,7 @@ def render_html(results, off_on, acceptance, env) -> str:
 
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>STRATA Module 4 - independent verification report</title>
+<title>STRATA Digital Twin and Analytics - independent verification report</title>
 <style>
 body{{font:14px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#f6f7f9;color:#14181f}}
 .wrap{{max-width:68rem;margin:0 auto;padding:2rem 1.5rem 4rem}}
@@ -390,19 +390,19 @@ section{{background:#fff;border:1px solid #e2e7ee;border-radius:8px;padding:.9re
 code,pre{{background:#eef1f6;border-radius:4px}} pre{{padding:.7rem .9rem;overflow:auto}}
 footer{{color:#6b7482;font-size:.8rem;margin-top:2.5rem;border-top:1px solid #d9dee6;padding-top:.8rem}}
 </style></head><body><div class="wrap">
-<h1>STRATA &middot; Module 4 &middot; independent verification report</h1>
+<h1>STRATA &middot; Digital Twin and Analytics &middot; independent verification report</h1>
 <p><span class="verdict {verdict.lower()}">{verdict}</span>
 &nbsp;{passed_checks} of {total_checks} checks passed across {len(results)} scenarios,
 plus the OFF/ON comparison pair.</p>
-<p class="env">{_escape(env['generated_utc'])} &middot; Module 4 v{_escape(env['module_version'])}
+<p class="env">{_escape(env['generated_utc'])} &middot; Digital Twin and Analytics v{_escape(env['module_version'])}
 &middot; Python {_escape(env['python'])} &middot; {_escape(env['platform'])}<br>
 Acceptance policy: max analysis gap {acceptance.max_analysis_gap_ms:g} ms,
 minimum coverage {acceptance.min_coverage:.2f}, stale after {acceptance.stale_after_ms:g} ms</p>
 
-<div class="scope"><b>Scope.</b> Every scenario runs Module 4 alone &mdash; no camera, no IMU,
+<div class="scope"><b>Scope.</b> Every scenario runs Digital Twin and Analytics alone &mdash; no camera, no IMU,
 no actuator. The input is a generated waveform whose correct peak and RMS are known in closed
 form, pushed through the same validation, normalization, clock mapping, buffering,
-deduplication and metric code the live dashboard uses. A failing check is a defect in Module 4's
+deduplication and metric code the live dashboard uses. A failing check is a defect in Digital Twin and Analytics'
 software. <b>Nothing here measures the physical demonstrator</b>, and no value in this report is
 evidence about base isolation or whether active stabilization works.</div>
 
@@ -483,7 +483,7 @@ def main(argv=None) -> int:
     results = _run_all(scenarios, acceptance)
     off_on = _off_on(acceptance) if not args.scenario else None
 
-    print("STRATA Module 4 - independent verification")
+    print("STRATA Digital Twin and Analytics - independent verification")
     print(f"  {env['generated_utc']} | Python {env['python']} | module v{env['module_version']}")
     print()
     for entry in results:

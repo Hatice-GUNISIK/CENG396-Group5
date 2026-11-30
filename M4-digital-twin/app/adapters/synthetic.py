@@ -11,7 +11,7 @@ exactly the same normalization path a live adapter will use, so nothing in the
 dashboard is fed by a special-case mock route.
 
 The base channel carries the chosen waveform exactly, so its peak and RMS have
-known closed-form values (see app/waveforms.py). That is what makes Module 4
+known closed-form values (see app/waveforms.py). That is what makes Digital Twin and Analytics
 independently testable without any hardware.
 """
 
@@ -40,7 +40,7 @@ IMU_REFERENCE_FRAME = "configured_sensor_x"
 # one timestamp per reading - the record shape proposed to Module 2 in
 # contracts/M2_IMU_DIRECTIVE.md. The real installation may use fewer sensors;
 # live mode takes whatever Module 2 actually reports.
-# (sensor id in the record, channel name in Module 4)
+# (sensor id in the record, channel name in Digital Twin and Analytics)
 IMU_SENSORS = (
     ("BASE", "base_accel_x"),
     ("STAGE", "stage_accel_x"),

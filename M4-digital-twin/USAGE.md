@@ -1,8 +1,8 @@
-# Module 4 usage guide
+# Digital Twin and Analytics - usage guide
 
 Türkçe: [USAGE.tr.md](USAGE.tr.md)
 
-This file explains how to run the Module 4 dashboard and what is in it. For open
+This file explains how to run the Digital Twin and Analytics dashboard and what is in it. For open
 items and what we need from the other modules, see `TODO.md`.
 
 ## Setup
@@ -24,8 +24,8 @@ Choose one from the "Mode" card on the right side of the dashboard, or from the
 command line.
 
 **Mock simulation (default).** No sensors needed. The base motion comes from a
-waveform we pick, and the stabilizer is simulated with a simple model. An amber
-warning stays at the top of the screen the whole time, so nobody can mistake this
+waveform we pick, and the stabilizer is simulated with a simple model. The "MOCK
+SIMULATION" label stays at the top left the whole time, so nobody can mistake this
 for real measurement. Use this mode to show the module on its own.
 
 **Live.** Data really comes from the other modules. Right now only M3 (camera) can be

@@ -1,4 +1,4 @@
-# Module 4 - Digital Twin & Analytics
+# Digital Twin and Analytics
 
 Türkçe: [README.tr.md](README.tr.md)
 
@@ -13,7 +13,7 @@ version (`.tr.md`).
 **Design baseline:** 5 November 2026 planning package; implementation started
 25 November 2026.
 
-Module 4 receives measurements and control status, aligns their time references,
+Digital Twin and Analytics receives measurements and control status, aligns their time references,
 updates a measurement-driven structural visualization, and presents plots and
 trial metrics. It does not read raw camera images, calibrate IMUs, or close the
 motor loop.
@@ -85,7 +85,7 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 | Displacement chart | mm, signed, per-channel; `stage_relative_x` drawn dashed because it is a different reference frame; invalid samples become gaps |
 | Acceleration chart | m/s², configured sensors only |
 | Source health | waiting / live / stale / disconnected per source, with accepted, rejected, duplicate and invalid-measurement counters, and whether the stream is clock-mapped |
-| Provenance | `SIMULATED` / `REPLAY` badge always visible; a replayed recording keeps `recorded_origin`; a non-live origin shows a standing warning banner |
+| Provenance | `MOCK SIMULATION` / `REPLAY` label always visible in the top bar, and a `SIMULATED` tag on the OFF/ON comparison; a replayed recording keeps `recorded_origin` |
 | Trial lifecycle | start/stop recording into a unique directory; raw, normalized, events and summary written separately |
 | Metrics | peak \|x\| and time-weighted RMS with gap-aware coverage and an acceptance threshold |
 | OFF/ON comparison | mock mode: every frame is computed with the stabilizer OFF and ON from the same base sample and streamed with the live data, so the comparison stops when the stream stops; per-floor sliding-window and whole-run reduction, with the closed-form prediction labelled as a formula. Recorded trials: `reduction_pct` with base-input context and comparability warnings |
@@ -94,7 +94,7 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 
 ## Independent testing
 
-The course asks each module to work and be judged on its own. Module 4 can be,
+The course asks each module to work and be judged on its own. Digital Twin and Analytics can be,
 because it never needs a sensor to be exercised: it needs an input whose correct
 answer is already known.
 
@@ -240,6 +240,6 @@ per-trial peak/RMS metrics, OFF/ON comparison, and exported data/report files.
 Items 2 and 3 are the only verification-plan entries the independent suite
 cannot reach, because both need a real producer rather than a generator.
 
-Scope boundary unchanged: Module 4 never runs the latency-critical motor loop,
+Scope boundary unchanged: Digital Twin and Analytics never runs the latency-critical motor loop,
 and Module 1 must stay independently functional with the camera, server and
 dashboard disconnected.
