@@ -153,8 +153,8 @@ const accelerationSeries = () =>
   [...series.values()].filter((e) => e.quantity === "acceleration");
 
 function redrawCharts() {
-  drawChart(el("dispChart"), displacementSeries(), "mm");
-  drawChart(el("accelChart"), accelerationSeries(), "m/s²");
+  drawChart(el("dispChart"), shown(displacementSeries()), "mm");
+  drawChart(el("accelChart"), shown(accelerationSeries()), "m/s²");
   drawAbStatic();
 }
 
@@ -272,17 +272,52 @@ function drawChart(canvas, entries, unit) {
   }
 }
 
+/* Channels the operator chose to hide from the charts. Remembered between
+ * visits; the data itself keeps flowing and is still recorded. */
+const hiddenChannels = new Set(readPrefs().hiddenChannels || []);
+const shown = (entries) => entries.filter((entry) => !hiddenChannels.has(entry.channel));
+
+/* Built once per set of channels, then only the numbers change, so a click on
+ * a checkbox is never lost to a re-render. */
 function renderLegend(node, entries) {
-  node.innerHTML = entries.map((entry) => {
-    const color = palette.channel[entry.channel] || palette.muted;
+  const keys = entries.map((entry) => entry.channel).join(",");
+  if (node.dataset.keys !== keys) {
+    node.dataset.keys = keys;
+    node.innerHTML = entries.map((entry) => {
+      const name = PRETTY[entry.channel] || entry.channel;
+      return `<label data-ch="${entry.channel}" title="show or hide ${name} in the chart">
+        <input type="checkbox" class="lgToggle"><i></i>${name}
+        <b></b><span class="unit">${entry.unit}</span></label>`;
+    }).join("");
+  }
+  for (const entry of entries) {
+    const item = node.querySelector(`label[data-ch="${entry.channel}"]`);
+    if (!item) continue;
+    const off = hiddenChannels.has(entry.channel);
+    item.classList.toggle("off", off);
+    item.querySelector("input").checked = !off;
+    item.querySelector("i").style.background = palette.channel[entry.channel] || palette.muted;
     const last = entry.points.length ? entry.points[entry.points.length - 1] : null;
-    const value = last && last.v !== null
-      ? `<b>${signed(last.v, 2)}</b> ${entry.unit}` : '<b class="na">n/a</b>';
-    const name = PRETTY[entry.channel] || entry.channel;
-    return `<span><i style="background:${color}"></i>${name} ${value}</span>`;
-  }).join("");
+    const value = item.querySelector("b");
+    const known = last && last.v !== null;
+    value.textContent = known ? signed(last.v, 2) : "n/a";
+    value.classList.toggle("na", !known);
+  }
 }
 
+function wireLegendToggles() {
+  for (const id of ["dispLegend", "accelLegend"]) {
+    el(id).addEventListener("change", (event) => {
+      const item = event.target.closest("label[data-ch]");
+      if (!item) return;
+      if (event.target.checked) hiddenChannels.delete(item.dataset.ch);
+      else hiddenChannels.add(item.dataset.ch);
+      writePrefs({ hiddenChannels: [...hiddenChannels] });
+      item.classList.toggle("off", !event.target.checked);
+      redrawCharts();
+    });
+  }
+}
 /* ------------------------------------------------------------- structure */
 const SVG_NS = "http://www.w3.org/2000/svg";
 const node = (name, attrs, text) => {
@@ -747,7 +782,8 @@ function drawMini(svg, run, i, accent) {
   bar("BASE", AB.base, value("BASE"), palette.channel.BASE);
   bar("STAGE", AB.stage, value("STAGE"), palette.channel.stage_relative_x);
   for (const row of AB.rows) {
-    bar(row.key, row, value(row.key), row.key === "FLOOR_3" ? accent : palette.channel[row.key]);
+    // Floors keep their own colours here too; red and green mark only the run.
+    bar(row.key, row, value(row.key), palette.channel[row.key]);
   }
   const chain = ["STAGE", "FLOOR_1", "FLOOR_2", "FLOOR_3"];
   for (let k = 0; k < chain.length - 1; k += 1) {
@@ -1027,9 +1063,9 @@ function repaint(payload) {
 
   const displacement = displacementSeries();
   const acceleration = accelerationSeries();
-  drawChart(el("dispChart"), displacement, "mm");
+  drawChart(el("dispChart"), shown(displacement), "mm");
   renderLegend(el("dispLegend"), displacement);
-  drawChart(el("accelChart"), acceleration, "m/s²");
+  drawChart(el("accelChart"), shown(acceleration), "m/s²");
   renderLegend(el("accelLegend"), acceleration);
 }
 
@@ -1357,6 +1393,7 @@ function wire() {
 initTheme();
 if (readPrefs().focus) setFocus(true);
 wire();
+wireLegendToggles();
 connect();
 refreshMetrics();
 refreshTrials();

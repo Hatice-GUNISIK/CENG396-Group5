@@ -1,85 +1,87 @@
-# Modül 4 yapılacaklar listesi
+# Module 4 to-do list
 
-Son güncelleme: 30 Kasım 2026. Demo 4 Aralık, final 30 Aralık.
+Türkçe: [TODO.tr.md](TODO.tr.md)
 
-Mock simülasyon ve replay çalışıyor, testleri geçiyor. Eksiklerin çoğu gerçek veriyle
-ilgili ve diğer modüllerden gelecek bilgiye bağlı.
+Last updated 30 November 2026. Demo on 4 December, final on 30 December.
 
-## Diğer modüllerden beklediklerimiz
+Mock simulation and replay work and pass their tests. Most of what is missing has to
+do with real data and depends on information from the other modules.
 
-### M1 (stabilizör ve kontrol)
+## What we need from the other modules
 
-- [ ] Gönderdikleri verinin formatı: alan adları, birimler, durum kodları
-- [ ] Sahnenin tabana göre konumu (mm) ve zaman damgası
-- [ ] Kontrolün açık mı kapalı mı olduğu
-- [ ] Limit ve arıza uyarıları (sınıra dayandı, motor hatası vb.)
-- [ ] Hangi port ve bağlantı türü (TCP mi, seri port mu)
-- [ ] Sahnenin mutlak konumunu M1 mi verecek, yoksa kamera mı işaretleyecek? Grupça
-      karar verilmeli.
+### M1 (stabilizer and control)
 
-Bunlar gelene kadar canlı modda kontrol durumu "UNKNOWN" görünür.
+- [ ] The format of the data they send: field names, units, status codes
+- [ ] Stage position relative to the base (mm), with a timestamp
+- [ ] Whether control is on or off
+- [ ] Limit and fault warnings (hit the end stop, motor error and so on)
+- [ ] Which port and which kind of connection (TCP or serial)
+- [ ] Who reports the absolute stage position, M1 or the camera with a marker? The
+      group needs to decide.
 
-### M2 (IMU sensörleri)
+Until these arrive, the control state shows "UNKNOWN" in live mode.
 
-- [ ] `contracts/M2_IMU_DIRECTIVE.md` dosyası M2'ye gönderildi mi? Cevabı alındı mı?
-- [ ] Dört sensörün yeri. Önerimiz taban, stabilizör, kat 1 ve çatı.
-- [ ] Örnekleme hızı (en az 100 Hz), ölçüm aralığı, kullanılan filtre
-- [ ] +X yönünün donanımda kontrol edilmesi. Dört sensör de aynı yöne bakmalı.
-- [ ] Yerçekiminin çıkarılıp çıkarılmadığı
-- [ ] Port (önerimiz 5002)
-- [ ] 30 saniyelik örnek kayıt dosyası
+### M2 (IMU sensors)
 
-### M3 (kamera)
+- [ ] Has `contracts/M2_IMU_DIRECTIVE.md` been sent to M2? Did they reply?
+- [ ] Where the four sensors go. Our suggestion: base, stage, floor 1 and roof.
+- [ ] Sample rate (at least 100 Hz), measuring range, filter used
+- [ ] +X direction checked on the hardware. All four sensors must face the same way.
+- [ ] Whether gravity is removed
+- [ ] Port (we suggest 5002)
+- [ ] A 30-second sample recording
 
-- [ ] M3'ün PDF'indeki format kesinleşti mi? Bizim okuyucu o formata göre yazıldı ve
-      test edildi.
-- [ ] "reference_lost" durumunda bütün değerlerin geçersiz sayılması doğru mu?
-- [ ] Sıfır noktası nasıl alınıyor? Deneme başında mı, sabit bir referansa göre mi?
-- [ ] Kare hızı ve gecikme
-- [ ] Port (şu an 5003 varsayılıyor)
-- [ ] Gerçek kameradan alınmış kısa bir kayıt dosyası
+### M3 (camera)
 
-### Bütün grup
+- [ ] Is the format in M3's PDF final? Our reader was written and tested against it.
+- [ ] Is it right that "reference_lost" makes every value invalid?
+- [ ] How is the zero point taken? At the start of each trial, or against a fixed
+      reference?
+- [ ] Frame rate and latency
+- [ ] Port (5003 assumed for now)
+- [ ] A short recording from the real camera
 
-- [ ] Saatlerin nasıl eşleneceği. Seçenekler: hepsi aynı bilgisayarda çalışır, deneme
-      başında tabana bir darbe vurulur ya da ping ile saat sorulur.
-- [ ] +X yönünün herkes için aynı fiziksel yön olması
-- [ ] Bağlantı yöntemi. Şu an TCP üzerinden satır satır JSON varsayılıyor (M3'ün önerisi).
+### Whole group
 
-## Bizim tarafta yapılacaklar
+- [ ] How the clocks are matched. Options: everything runs on the same computer, the
+      base is struck once at the start of each trial, or the clock is asked with a ping.
+- [ ] +X means the same physical direction for everyone
+- [ ] Connection method. For now we assume line-by-line JSON over TCP (M3's proposal).
 
-Demodan önce (4 Aralık):
+## Our side
 
-- [ ] Demo akışını sunum bilgisayarında baştan sona prova et
-- [ ] Panelin ekran kaydını al
-- [ ] Doğrulama raporunu yeniden üret ve kontrol et
-- [ ] Enes'le birlikte paneli gözden geçir
+Before the demo (4 December):
 
-Veri formatları gelince:
+- [ ] Rehearse the demo from start to finish on the presentation laptop
+- [ ] Record a screen capture of the dashboard
+- [ ] Regenerate the verification report and check it
+- [ ] Go over the dashboard together with Enes
 
-- [ ] M2 okuyucusunu yaz (dört sensör, `M2_IMU_DIRECTIVE.md` formatı)
-- [ ] M1 okuyucusunu yaz
-- [ ] Mock simülasyonu dört ivme kanalına çıkar
-- [ ] İvme grafiğini dört sensöre göre düzenle
-- [ ] Karşılaştırmaya iki oran ekle: stage ÷ base (stabilizörün etkisi) ve çatı ÷ stage
-      (yapının tepkisi)
-- [ ] Saat eşleme için darbe tespiti veya ping desteği
-- [ ] Gerçek kayıtlarla 250 ms boşluk ve yüzde 60 kapsama eşiklerini yeniden ayarla.
-      Şu anki değerler tahmin.
+Once the data formats arrive:
 
-Finale kadar (30 Aralık):
+- [ ] Write the M2 reader (four sensors, `M2_IMU_DIRECTIVE.md` format)
+- [ ] Write the M1 reader
+- [ ] Extend the mock simulation to four acceleration channels
+- [ ] Adjust the acceleration chart for four sensors
+- [ ] Add two ratios to the comparison: stage ÷ base (what the stabilizer does) and
+      roof ÷ stage (how the structure responds)
+- [ ] Clock matching with tap detection or ping
+- [ ] Retune the 250 ms gap and 60 percent coverage limits with real recordings. The
+      current values are guesses.
 
-- [ ] Gerçek donanımla OFF ve ON denemeleri kaydet, karşılaştır
-- [ ] Ölçülen gecikme ve kare hızını rapora ekle (şu an ölçülmedi)
-- [ ] Doğrulama planında "kısmi" veya "yapılamadı" kalan maddeleri kapat
-- [ ] `INTEGRATION.md` dosyasını son duruma göre güncelle
+Before the final (30 December):
 
-## Bilinen eksikler
+- [ ] Record OFF and ON trials on the real hardware and compare them
+- [ ] Add the measured latency and frame rate to the report (not measured yet)
+- [ ] Close the verification plan items still marked "partial" or "not possible"
+- [ ] Bring `INTEGRATION.md` up to date
 
-- Canlı modda OFF ve ON aynı anda gösterilemiyor. Gerçek sistemde iki ayrı deneme
-  kaydedilip karşılaştırılmalı. Taban hareketi iki denemede aynı olmayacağı için
-  oran (çatı ÷ taban) kullanılmalı.
-- Gecikme, titreşim ve gerçek örnekleme hızı hiç ölçülmedi, çünkü henüz gerçek kaynak
-  bağlı değil.
-- Mock modda stabilizör sadece kazanç ve gecikmeden oluşan basit bir model. Gerçek
-  motorun davranışını temsil etmez.
+## Known gaps
+
+- In live mode OFF and ON cannot be shown at the same time. On the real system two
+  separate trials have to be recorded and compared. The base motion will not be the
+  same in both, so the ratio (roof ÷ base) should be used.
+- Latency, jitter and the real sample rate have not been measured, because no real
+  source is connected yet.
+- In mock mode the stabilizer is a simple model made of a gain and a delay. It does
+  not represent how the real motor behaves.

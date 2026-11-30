@@ -1,12 +1,15 @@
 # Module 4 - Digital Twin & Analytics
 
+Türkçe: [README.tr.md](README.tr.md)
+
 **Owners:** Semih Çakır and Enes Taha Kılıç
 **Status:** runnable local dashboard with three modes: mock simulation, replay and
 live. Live mode reads Module 3 today; Module 1 and Module 2 formats are not agreed
 yet. No physical measurement is claimed anywhere.
 
-Turkish quick guides: [USAGE.md](USAGE.md) (how to run and use it) and
-[TODO.md](TODO.md) (open items and what we need from M1-M3).
+Quick guides: [USAGE.md](USAGE.md) (how to run and use it) and
+[TODO.md](TODO.md) (open items and what we need from M1-M3). Each has a Turkish
+version (`.tr.md`).
 **Design baseline:** 5 November 2026 planning package; implementation started
 25 November 2026.
 
@@ -160,8 +163,9 @@ M4-digital-twin/
     run_verification.py  runs the suite and writes the acceptance report
   tests/                 134 tests, standard library only
   INTEGRATION.md         assumptions, open contract decisions, verification status
-  USAGE.md               how to run and use the dashboard (Turkish)
-  TODO.md                open items and what we need from other modules (Turkish)
+  USAGE.md, USAGE.tr.md  how to run and use the dashboard (English, Turkish)
+  TODO.md, TODO.tr.md    open items and what we need from other modules
+  README.tr.md           this file in Turkish
 ```
 
 ## Implementation choices and why

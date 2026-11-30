@@ -158,9 +158,16 @@ canvas{width:100%;display:block;background:var(--plot);
 /* The live values change every frame. A grid whose column count depends only
    on the box width, plus fixed-width numbers, keeps the rows from re-wrapping
    (and the panel from growing and shrinking) as the digits change. */
-.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(162px,1fr));
   gap:.25rem .8rem;margin-top:.5rem;font-size:.74rem;color:var(--muted)}
-.legend span{display:flex;align-items:center;gap:.33rem;white-space:nowrap;min-width:0}
+.legend span,.legend label{display:flex;align-items:center;gap:.33rem;white-space:nowrap;min-width:0}
+.legend label{cursor:pointer;user-select:none}
+.legend .unit{color:var(--muted)}
+.lgToggle{margin:0;width:12px;height:12px;accent-color:var(--accent);cursor:pointer;flex:none}
+.legend label.off{opacity:.45}
+.legend label.off b{visibility:hidden}
+/* Presentation mode shows only what is on the chart, without the switches. */
+body.focus .lgToggle,body.focus .legend label.off{display:none}
 .legend i{width:13px;height:3px;border-radius:2px;display:inline-block;flex:none}
 .legend b{font-weight:600;color:var(--ink-2);font-variant-numeric:tabular-nums;
   display:inline-block;min-width:3.9em;text-align:right}

@@ -1,135 +1,141 @@
-# Modül 4 kullanım kılavuzu
+# Module 4 usage guide
 
-Bu dosya Modül 4 panelinin nasıl çalıştırıldığını ve içinde neler olduğunu anlatıyor.
-Eksikler ve diğer modüllerden beklediklerimiz için `TODO.md` dosyasına bakın.
+Türkçe: [USAGE.tr.md](USAGE.tr.md)
 
-## Kurulum
+This file explains how to run the Module 4 dashboard and what is in it. For open
+items and what we need from the other modules, see `TODO.md`.
 
-Sadece Python 3.10 veya üstü lazım. Ek paket yok, internet gerekmiyor.
+## Setup
+
+You only need Python 3.10 or newer. No extra packages, no internet.
 
 ```sh
 cd M4-digital-twin
 python3 -m app
 ```
 
-Sonra tarayıcıda `http://127.0.0.1:8765` adresini açın. Kapatmak için terminalde
-Ctrl+C.
+Then open `http://127.0.0.1:8765` in a browser. Press Ctrl+C in the terminal to stop it.
 
-Port doluysa başka port verin: `python3 -m app --port 9000`
+If the port is taken, pick another one: `python3 -m app --port 9000`
 
-## Üç çalışma modu
+## Three modes
 
-Panelin sağındaki "Mode" kartından ya da komut satırından seçilir.
+Choose one from the "Mode" card on the right side of the dashboard, or from the
+command line.
 
-**Mock simulation (varsayılan).** Sensör gerekmez. Taban hareketi bizim seçtiğimiz bir
-dalgadan üretilir, stabilizör de basit bir modelle simüle edilir. Ekranın üstünde
-sürekli turuncu bir uyarı durur, yani bu veriyi gerçek ölçüm sanmak mümkün değil.
-Hocaya modülü tek başına göstermek için bu mod kullanılır.
+**Mock simulation (default).** No sensors needed. The base motion comes from a
+waveform we pick, and the stabilizer is simulated with a simple model. An amber
+warning stays at the top of the screen the whole time, so nobody can mistake this
+for real measurement. Use this mode to show the module on its own.
 
-**Live.** Veri gerçekten diğer modüllerden gelir. Şu an sadece M3 (kamera)
-okunabiliyor. M1 ve M2 bağlanabiliyor ama formatları belli olmadığı için gelen
-kayıtlar yorumlanmadan saklanıyor.
+**Live.** Data really comes from the other modules. Right now only M3 (camera) can be
+read. M1 and M2 can connect, but their formats are not agreed yet, so their records
+are stored without being interpreted.
 
 ```sh
 python3 -m app --live --m3 127.0.0.1:5003
 ```
 
-**Replay.** Daha önce kaydedilmiş bir dosyayı tekrar oynatır.
+**Replay.** Plays back a file that was recorded earlier.
 
 ```sh
 python3 -m app --replay examples/cv_mock.jsonl
 python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 ```
 
-## Ekranda neler var
+## What is on the screen
 
-Üst kısım:
+Top section:
 
-- Solda yapının önden görünüşü: masa, taban, stabilizör ve üç kat. Kutular ölçülen
-  konuma göre hareket eder. Hareket gözle görülsün diye büyütülmüştür, ölçek başlıkta
-  yazar. Verisi olmayan kat kesikli çizilir ve üstünde "NO DATA" yazar.
-- Ortada yer değiştirme grafiği (mm) ve ivme grafiği (m/s²). Son 20 saniyeyi gösterir.
-  Veri kesilen yerde çizgi de kesilir, arası doldurulmaz.
-- Sağda anlık değerler ve son pencerenin tepe ve RMS değerleri.
+- Left: a front view of the structure: table, base, stabilizer stage and three
+  floors. The boxes move with the measured position. The motion is magnified so it
+  is visible, and the scale is written in the title. A floor with no data is drawn
+  dashed and marked "NO DATA".
+- Middle: the displacement chart (mm) and the acceleration chart (m/s²), showing the
+  last 20 seconds. Where data stops, the line stops too. Gaps are never filled in.
+- Below the charts each channel name has a small checkbox. Untick it to hide that
+  channel from the chart. The data is still recorded. The choice is remembered in the
+  browser. In presentation mode (F) the checkboxes are hidden and only the selected
+  channels are shown.
+- Right: current values, plus peak and RMS over the last window.
 
-Alt kısım, "Stabilizer OFF vs ON" (sadece mock modda):
+Bottom section, "Stabilizer OFF vs ON" (mock mode only):
 
-- Aynı taban hareketi iki kez hesaplanır, biri stabilizör kapalı, biri açık. Yan yana
-  iki küçük model ve çatı hareketinin grafiği gösterilir.
-- Büyük yüzde, son birkaç saniyede çatı hareketinin ne kadar azaldığını gösterir.
-  Altındaki tablo aynı hesabı her kat için verir.
-- "formula predicts" satırı ölçüm değil, kontrolcünün ayarlarından hesaplanan teorik
-  değerdir. Veriyle uyuşuyorsa "data agrees" yazar.
-- Bu bölüm canlı veriye bağlıdır. Akış durursa veya duraklatılırsa o da durur ve
-  başlıkta nedeni yazar.
+- The same base motion is computed twice, once with the stabilizer off and once with
+  it on. Two small models and a chart of the roof motion are shown side by side.
+- The big percentage shows how much the roof motion dropped over the last few
+  seconds. The table below gives the same figure for each floor.
+- The "formula predicts" line is not a measurement. It is a theoretical value
+  worked out from the controller settings. If the data matches it, it says "data agrees".
+- This section is tied to the live stream. If the stream stops or is paused, this
+  section stops too and the header says why.
 
-RMS, sinyalin ortalama büyüklüğüdür. Sinüs için tepe değerin yaklaşık 0,707 katıdır.
-Verinin yüzde 60'ından azı varsa RMS hesaplanmaz, "—" görünür.
+RMS is the average size of a signal. For a sine wave it is about 0.707 times the
+peak. If less than 60 percent of the window has data, RMS is not computed and "—"
+is shown.
 
-## Kontroller
+## Controls
 
-- **Space:** simülasyonu veya replay'i duraklatır, tekrar basınca kaldığı yerden
-  devam eder. Canlı veri duraklatılamaz.
-- **F:** sunum modu. Sağdaki ayar sütununu gizler.
-- **Test input kartı:** dalga şekli, genlik, frekans, kontrolcü kazancı ve gecikmesi.
-  Sayıyı yazınca bir saniye içinde kendisi uygulanır. Geçersiz değer reddedilir,
-  simülasyon durmaz.
-- **Inject a fault kartı:** arıza açılır, kutu işaretli kaldığı sürece devam eder.
-  Altı arıza var: çatı markerının kaybı, kamera referansının kaybı, IMU verisinin
-  kesilmesi, IMU'nun doyması, tekrar eden kareler, IMU saatinin eşlenmemesi.
-- **Trial kartı:** kaydı başlatır ve durdurur. Kayıtlar `~/strata-trials/` altına
-  yazılır.
-- **Compare & export:** iki kaydı karşılaştırır, CSV ve HTML rapor üretir.
+- **Space:** pauses the simulation or the replay. Press it again to continue from
+  the same point. Live data cannot be paused.
+- **F:** presentation mode. Hides the settings column on the right.
+- **Test input card:** waveform, amplitude, frequency, controller gain and latency.
+  A typed number is applied by itself within a second. An invalid value is rejected
+  and the simulation keeps running.
+- **Inject a fault card:** a fault stays on for as long as its box is ticked. There are
+  six: roof marker lost, camera reference lost, IMU feed dropped, IMU saturated,
+  repeated frames, IMU clock not mapped.
+- **Trial card:** starts and stops a recording. Recordings go to `~/strata-trials/`.
+- **Compare & export:** compares two recordings and writes CSV and HTML reports.
 
-## Komut satırı örnekleri
+## Command line examples
 
 ```sh
 python3 -m app --waveform square --frequency 0.4
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
 python3 -m app --control off --amplitude 14
-python3 -m app --trial-root ~/Desktop/kayitlar
+python3 -m app --trial-root ~/Desktop/recordings
 ```
 
-Dalga seçenekleri: zero, constant, sine, square, triangle, sawtooth, multitone, chirp,
-step, impulse, noise.
+Waveforms: zero, constant, sine, square, triangle, sawtooth, multitone, chirp, step,
+impulse, noise.
 
-## Testler
+## Tests
 
-Birim testleri (134 test):
+Unit tests (134 tests):
 
 ```sh
 python3 -m unittest discover -s tests -t .
 ```
 
-Bağımsız test paketi. 18 senaryoyu ve bir OFF/ON çiftini çalıştırır, her sonucu
-önceden bilinen doğru değerle karşılaştırır, sonra rapor yazar:
+The independent test suite runs 18 scenarios and one OFF/ON pair, compares each
+result with a value known in advance, and writes a report:
 
 ```sh
 python3 tools/run_verification.py
 ```
 
-Rapor `verification/verification-report.html` dosyasına yazılır. Modülü bağımsız
-gösterirken asıl kanıt bu rapor. Senaryolar sıfır hareketten sinüse, kare dalgadan
-gürültüye kadar uzanıyor. Doğru cevabı formülle bilinen girdiler kullanıldığı için
-sonucun gerçekten doğru olduğu kontrol edilebiliyor.
+The report goes to `verification/verification-report.html`. When showing that the
+module works on its own, this report is the main evidence. The scenarios range from
+no motion to sine, square wave and noise. Because the inputs have answers that can
+be worked out with a formula, you can check that the results are actually right.
 
-## Klasör yapısı
+## Folder layout
 
 ```text
-app/            uygulamanın kendisi (sunucu, veri hattı, hesaplar, arayüz)
-app/adapters/   veri kaynakları: simülasyon, replay, canlı bağlantı, M3 okuyucu
-app/web/        tarayıcı arayüzü
-contracts/      veri formatları ve M2'ye gönderilen talimat
-examples/       örnek kayıt dosyaları
-tests/          birim testleri
-tools/          test paketi, örnek dosya üretici, eski replay aracı
-verification/   son test raporu
-INTEGRATION.md  diğer modüllerle ilgili varsayımlar ve açık kararlar (İngilizce)
+app/            the application (server, data pipeline, calculations, interface)
+app/adapters/   data sources: simulation, replay, live connection, M3 reader
+app/web/        browser interface
+contracts/      data formats and the directive sent to M2
+examples/       sample recordings
+tests/          unit tests
+tools/          test suite, sample file generator, original replay tool
+verification/   latest test report
+INTEGRATION.md  assumptions and open decisions about the other modules
 ```
 
-## Bilmeniz gerekenler
+## Good to know
 
-- Panel motora veya stabilizöre hiçbir komut göndermez, sadece okur.
-- Mock modda görünen hiçbir sayı fiziksel ölçüm değildir.
-- Eksik veri hiçbir yerde sıfır olarak gösterilmez. Ya boşluk olarak ya da "—" olarak
-  görünür.
+- The dashboard sends no command to the motor or the stabilizer. It only reads.
+- No number shown in mock mode is a physical measurement.
+- Missing data is never shown as zero. It shows up either as a gap or as "—".
