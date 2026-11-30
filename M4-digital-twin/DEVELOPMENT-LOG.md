@@ -32,3 +32,10 @@ Her çalışma için tarih, değişiklik, gerekçe, doğrulama ve açık kalan n
 - **Gerekçe:** Dosya seçimi, zaman çubuğu ve eksik kamera ölçümünün panelde gösterilmesini doğrulamak.
 - **Doğrulama:** Yerel panelde `examples/cv_mock.jsonl` dosyası açıldı. Üçüncü kat 100 ms’de 8 mm, 400 ms’de eksik, 500 ms’de tekrar 8 mm göründü. Taban tepe/RMS değerleri 10/7,07 mm, çatı değerleri 8/6,53 mm olarak gösterildi. İvme metriği boş kaldı.
 - **Açık:** Sunum bilgisayarı farklıysa aynı kısa akışı o bilgisayarda da çalıştır.
+
+### Kanal bazında veri durumu
+
+- **Değişiklik:** Durum satırı geçerli, senkron örneği olmayan kanalların sayısı yerine adlarını gösteriyor. Geçersiz ve senkron dışı örnek sayaçları görünür.
+- **Gerekçe:** Kamera kaydı açıldığında ivme grafiğinin neden boş olduğunu doğrudan panelde göstermek.
+- **Doğrulama:** Beş otomatik test geçti. Node ortamında dosya seçimi işleyicisine iki depo örneği verildi. Kamera kaydında “geçerli veri yok (Çatı ivmesi)”, normalize kayıtta “tüm kanallarda geçerli veri var” gösterildi.
+- **Açık:** Yeni durum metnini tarayıcıda demo provasında kontrol et.

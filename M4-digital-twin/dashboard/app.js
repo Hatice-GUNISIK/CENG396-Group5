@@ -1,4 +1,5 @@
 const $ = id => document.getElementById(id);
+const channelLabels = ['Taban', 'Kat 1', 'Kat 2', 'Kat 3', 'Çatı ivmesi'];
 const seek = $('seek');
 const selector = $('trial');
 const play = $('play');
@@ -55,7 +56,7 @@ function drawBuilding() {
     line(context, x - span / 2, y, x + span / 2, y, colors[i], 5);
   });
   $('positions').textContent = values.map((value, i) =>
-    `${i === 0 ? 'Taban' : 'Kat ' + i}: ${value === null ? '—' : format.format(value) + ' mm'}`
+    `${channelLabels[i]}: ${value === null ? '—' : format.format(value) + ' mm'}`
   ).join(' · ');
 }
 
@@ -127,7 +128,9 @@ function selectTrial() {
   cursor = 0;
   seek.max = Math.ceil(trial.end);
   seek.disabled = play.disabled = trial.end <= 0;
-  $('status').textContent = `${dataset} · ${trial.invalid} geçersiz · ${trial.unsynced} senkron dışı · ${trial.series.filter(series => !series.some(sample => sample.value !== null)).length} veri olmayan kanal`;
+  const missing = channelLabels.filter((_, i) => trial.peaks[i] === null);
+  const quality = missing.length ? `geçerli veri yok (${missing.join(', ')})` : 'tüm kanallarda geçerli veri var';
+  $('status').textContent = `${dataset} · ${trial.invalid} geçersiz · ${trial.unsynced} senkron dışı · ${quality}`;
   render();
 }
 
@@ -179,8 +182,8 @@ $('file').addEventListener('change', async event => {
 });
 window.addEventListener('resize', render);
 for (const [id, labels, offset] of [
-  ['displacementLegend', ['Taban', 'Kat 1', 'Kat 2', 'Kat 3'], 0],
-  ['accelerationLegend', ['Çatı ivmesi'], 4]
+  ['displacementLegend', channelLabels.slice(0, 4), 0],
+  ['accelerationLegend', channelLabels.slice(4), 4]
 ]) {
   labels.forEach((label, i) => {
     const span = document.createElement('span');
