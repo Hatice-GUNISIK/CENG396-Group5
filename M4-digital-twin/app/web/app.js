@@ -985,7 +985,7 @@ function abFreshness(health) {
     return { text: `frozen${at} — no new OFF/ON frames`, klass: "bad", frozen: true, dim: true };
   }
   return { text: `following the live stream · t = ${(last / 1000).toFixed(1)} s`, klass: "ok",
-           frozen: false };
+           frozen: false, dim: false };
 }
 
 function renderAbNumbers(fresh) {
@@ -996,7 +996,7 @@ function renderAbNumbers(fresh) {
   let big;
   if (roofNow.warming) big = `<div class="big na">collecting…</div>`;
   else if (roofNow.pct === null) big = `<div class="big na">no roof data</div>`;
-  else big = `<div class="big${roofNow.pct < 0 ? " worse" : ""}${fresh.dim ? " frozen" : ""}">${pctText(roofNow.pct)}</div>`;
+  else big = `<div class="big${roofNow.pct < 0 ? " worse" : ""}${fresh.dim === true ? " frozen" : ""}">${pctText(roofNow.pct)}</div>`;
 
   const predicted = abModel.predicted_reduction_pct;
   let model = `<br><span class="formula">formula: ${abModel.prediction_note}</span>`;
@@ -1060,7 +1060,9 @@ function renderAb(payload, newData) {
   const state = el("abState");
   state.textContent = fresh.text;
   state.className = `abState ${fresh.klass}`;
-  el("abSection").classList.toggle("frozen", fresh.dim);
+  // Always a real boolean: toggle(name, undefined) flips the class on every
+  // call, which made the section blink.
+  el("abSection").classList.toggle("frozen", fresh.dim === true);
   el("abCaveat").textContent = `${model.caveat} Mock controller: gain ${model.control_gain}, `
     + `latency ${model.control_latency_ms} ms. Input: ${model.waveform}; faults: ${model.faults}.`;
   if (!abBuf || !abBuf.t.length) { renderAbNumbers(fresh); return; }
