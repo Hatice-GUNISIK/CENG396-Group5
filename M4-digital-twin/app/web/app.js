@@ -819,7 +819,18 @@ function ingestAb(pairs) {
   return true;
 }
 
-function resetAb() { abBuf = null; abLargest = 2; }
+function resetAb() { abBuf = null; abLargest = 2; abBlank = false; }
+let abBlank = false;
+
+function drawAbEmpty() {
+  drawMini(el("abOff"), "off", -1, palette.off);
+  drawMini(el("abOn"), "on", -1, palette.on);
+  for (const [id, h] of [["abChart", 160], ["abTrend", 120]]) {
+    const { ctx, width, height } = prepCanvas(el(id), h);
+    ctx.fillStyle = palette.muted; ctx.textAlign = "center";
+    ctx.fillText("waiting for data", width / 2, height / 2);
+  }
+}
 
 function drawMini(svg, run, i, accent) {
   svg.replaceChildren();
@@ -829,6 +840,8 @@ function drawMini(svg, run, i, accent) {
   svg.appendChild(node("rect", { x: 16, y: AB.table, width: AB.w - 32, height: 10, rx: 3,
     fill: palette.line, stroke: palette.axis, "stroke-opacity": ".5" }));
   const value = (key) => (i < 0 ? null : (key === "BASE" ? abBuf.BASE[i] : abBuf[run][key][i]));
+  // Before the first frame of a run (start or reset) nothing is missing yet.
+  const waiting = waitingToStart();
 
   const placed = {};
   const bar = (key, spec, mm, color) => {
@@ -840,8 +853,8 @@ function drawMini(svg, run, i, accent) {
       "stroke-dasharray": known ? "" : "5 4" }));
     if (!known) {
       svg.appendChild(node("text", { x: AB.centre, y: spec.y + spec.h / 2 + 3.5,
-        "font-size": 9.5, "font-weight": 700, fill: palette.warn, "text-anchor": "middle" },
-        "NO DATA"));
+        "font-size": 9.5, "font-weight": 700, fill: waiting ? palette.muted : palette.warn,
+        "text-anchor": "middle" }, waiting ? "WAITING" : "NO DATA"));
     }
     placed[key] = known ? { x: cx, y: spec.y, h: spec.h } : null;
   };
@@ -863,8 +876,8 @@ function drawMini(svg, run, i, accent) {
   }
   const roof = value("FLOOR_3");
   svg.appendChild(node("text", { x: AB.w - 12, y: 22, "text-anchor": "end", "font-size": 13,
-    "font-weight": 650, fill: roof === null ? palette.warn : accent },
-    roof === null ? "roof — no data" : `roof ${signed(roof, 1)} mm`));
+    "font-weight": 650, fill: roof === null ? (waiting ? palette.muted : palette.warn) : accent },
+    roof === null ? (waiting ? "roof — waiting" : "roof — no data") : `roof ${signed(roof, 1)} mm`));
   const barPx = 5 * abScale;
   svg.appendChild(node("line", { x1: 16, y1: 292, x2: 16 + barPx, y2: 292,
     stroke: palette.muted, "stroke-width": 1.5 }));
@@ -1005,7 +1018,8 @@ function renderAbNumbers(fresh) {
   const runRoof = abBuf ? reductionPct(totalRms(abBuf.total.off.FLOOR_3),
                                        totalRms(abBuf.total.on.FLOOR_3)) : null;
   let big;
-  if (roofNow.warming) big = `<div class="big na">collecting…</div>`;
+  if (roofNow.warming && waitingToStart()) big = `<div class="big na idle">ready</div>`;
+  else if (roofNow.warming) big = `<div class="big na">collecting…</div>`;
   else if (roofNow.pct === null) big = `<div class="big na">no roof data</div>`;
   else big = `<div class="big${roofNow.pct < 0 ? " worse" : ""}${fresh.dim === true ? " frozen" : ""}">${pctText(roofNow.pct)}</div>`;
 
@@ -1076,7 +1090,14 @@ function renderAb(payload, newData) {
   el("abSection").classList.toggle("frozen", fresh.dim === true);
   el("abCaveat").textContent = `${model.caveat} Mock controller: gain ${model.control_gain}, `
     + `latency ${model.control_latency_ms} ms. Input: ${model.waveform}; faults: ${model.faults}.`;
-  if (!abBuf || !abBuf.t.length) { renderAbNumbers(fresh); return; }
+  if (!abBuf || !abBuf.t.length) {
+    // No pairs in this run yet (a fresh start or a reset): the pictures must
+    // empty too, not keep the last run's frame on screen.
+    if (!abBlank) { drawAbEmpty(); abBlank = true; }
+    renderAbNumbers(fresh);
+    return;
+  }
+  abBlank = false;
   if (!newData) {                       // nothing new arrived: the picture stays put
     if (performance.now() - lastNumbersAt > 500) { lastNumbersAt = performance.now(); renderAbNumbers(fresh); }
     return;
@@ -1093,7 +1114,8 @@ function renderAb(payload, newData) {
 }
 
 function drawAbStatic() {
-  if (!abBuf || !abBuf.t.length || !abModel) return;
+  if (!abModel) return;
+  if (!abBuf || !abBuf.t.length) { drawAbEmpty(); return; }
   const i = abBuf.t.length - 1;
   drawMini(el("abOff"), "off", i, palette.off);
   drawMini(el("abOn"), "on", i, palette.on);

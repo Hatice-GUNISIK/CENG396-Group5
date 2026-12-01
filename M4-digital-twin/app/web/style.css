@@ -231,6 +231,7 @@ html[data-theme="dark"] .tag{color:#0e1218}
 .headline .big.worse{color:var(--c-off)}
 .headline .big{min-height:2.1rem;display:flex;align-items:center}
 .headline .big.na{font-size:1rem;font-weight:600;color:var(--warn)}
+.headline .big.na.idle{color:var(--muted)}
 .headline .bigRow{display:flex;align-items:center;gap:.75rem}
 .headline .bigLabel{font-size:.72rem;font-weight:650;letter-spacing:.06em;
   text-transform:uppercase;line-height:1.25;color:var(--ink-2)}
