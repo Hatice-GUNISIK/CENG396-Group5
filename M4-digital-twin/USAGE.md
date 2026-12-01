@@ -83,6 +83,8 @@ is shown.
 - **Space:** starts the simulation or the replay after launch, pauses it, and
   continues it from the same point. Changing a setting keeps a paused run paused and
   a running one running. Live data cannot be paused.
+- **R (or the ↺ button):** reset. Goes back to t = 0 with the same settings and
+  waits for Space again. Live data cannot be reset.
 - **F:** presentation mode. Hides the settings column on the right.
 - **Test input card:** waveform, amplitude, frequency, controller gain and latency.
   A typed number is applied by itself within a second. An invalid value is rejected

@@ -149,6 +149,26 @@ class StartPausedTests(unittest.TestCase):
         time.sleep(0.8)
         self.assertGreater(self._count(), 0)
 
+    def test_reset_goes_back_to_zero_and_waits(self):
+        self.pipeline.start()
+        self.pipeline.set_paused(False)
+        time.sleep(0.6)
+        self.assertGreater(self._count(), 0)
+        run = self.pipeline.run_id
+        self.pipeline.reset()
+        self.assertEqual(self.pipeline.run_id, run + 1)
+        time.sleep(0.6)
+        self.assertEqual(self._count(), 0, "a reset run waits at t = 0")
+        self.assertTrue(self.pipeline.playback_state()["paused"])
+        self.pipeline.set_paused(False)
+        time.sleep(0.6)
+        self.assertGreater(self._count(), 0)
+
+    def test_live_cannot_be_reset(self):
+        self.pipeline.config.source_mode = "live"
+        with self.assertRaises(ValueError):
+            self.pipeline.reset()
+
     def test_settings_change_keeps_the_waiting_state(self):
         self.pipeline.start()
         self.pipeline.restart(simulated_base_amplitude_mm=5.0)

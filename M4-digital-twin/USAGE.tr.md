@@ -80,6 +80,8 @@ Verinin yüzde 60'ından azı varsa RMS hesaplanmaz, "—" görünür.
 - **Space:** açılıştan sonra simülasyonu veya replay'i başlatır, duraklatır ve
   kaldığı yerden devam ettirir. Ayar değiştirince duraklamış bir koşu duraklamış,
   çalışan bir koşu çalışır kalır. Canlı veri duraklatılamaz.
+- **R (ya da ↺ düğmesi):** başa sarar. Aynı ayarlarla t = 0'a döner ve yeniden
+  Space'i bekler. Canlı veri başa sarılamaz.
 - **F:** sunum modu. Sağdaki ayar sütununu gizler.
 - **Test input kartı:** dalga şekli, genlik, frekans, kontrolcü kazancı ve gecikmesi.
   Sayıyı yazınca bir saniye içinde kendisi uygulanır. Geçersiz değer reddedilir,

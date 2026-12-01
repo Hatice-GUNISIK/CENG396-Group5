@@ -600,11 +600,6 @@ function renderChips(payload, health, state) {
     : originLabel;
   origin.className = `chip chip-origin${payload.data_origin === "LIVE" ? " live" : ""}`;
 
-  const front = el("frontMode");
-  const frontOn = payload.control_mode === "ON";
-  front.textContent = frontOn ? "STABILIZER ON" : "STABILIZER OFF";
-  front.className = `tag mockOnly ${frontOn ? "on" : "off"}`;
-
   const control = el("chipControl");
   control.textContent = `control ${payload.control_mode} (reported)`;
   control.className = "chip notMock" + (payload.control_mode === "UNKNOWN" ? " warn" : "");
@@ -1285,6 +1280,20 @@ async function togglePause() {
   }
 }
 
+async function resetRun() {
+  if (!(status && status.playback && status.playback.pausable)) return;
+  showPaused(true, true);
+  pauseHeldUntil = performance.now() + 5000;
+  try {
+    await post("/api/reset", {});
+    el("actionResult").textContent = "reset to t = 0 · press Space to start";
+  } catch (error) {
+    el("actionResult").textContent = `reset failed: ${error.message}`;
+  } finally {
+    pauseHeldUntil = performance.now() + SETTLE_MS;
+  }
+}
+
 /* -------------------------------------------------------------- actions */
 const NUMBER_CONTROLS = ["amplitude", "frequency", "controlGain", "controlLatency"];
 const SOURCE_CONTROLS = ["sourceMode", "controlMode", "waveform", "amplitude", "frequency",
@@ -1401,10 +1410,15 @@ function wire() {
       || (target.tagName === "INPUT" && !["checkbox", "radio", "button", "submit"].includes(target.type));
     if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "f") setFocus(!document.body.classList.contains("focus"));
+    if (event.key === "r" && !event.repeat) resetRun();
     if (event.code === "Space" || event.key === " ") {
       event.preventDefault();       // no page scroll, no click on a focused button
       if (!event.repeat) togglePause();
     }
+  });
+  el("resetRun").addEventListener("click", (event) => {
+    event.currentTarget.blur();
+    resetRun();
   });
   el("pauseToggle").addEventListener("click", (event) => {
     event.currentTarget.blur();     // so a later Space is not also a click

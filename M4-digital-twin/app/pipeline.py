@@ -180,12 +180,24 @@ class Pipeline:
         if thread is not None:
             thread.join(timeout=2.0)
 
+    def reset(self) -> None:
+        """Back to t = 0 with the same settings, waiting for the operator.
+
+        Only the mock simulation and a replay can be reset; live data belongs
+        to the other modules and has no beginning to go back to."""
+        if not self.pausable:
+            raise ValueError("live data cannot be reset; the other modules keep running")
+        self._restart({}, paused=True)
+
     def restart(self, **config_updates) -> None:
         """Switch source, waveform or faults. Buffers are cleared so two
         different inputs never blend into one series.
 
         The new settings are checked before anything stops: a rejected value
         leaves the running source untouched instead of halting it."""
+        self._restart(config_updates)
+
+    def _restart(self, config_updates, paused=None) -> None:
         unknown = set(config_updates) - set(self.config.__dataclass_fields__)
         if unknown:
             raise ValueError(f"unknown settings: {sorted(unknown)}")
@@ -193,6 +205,8 @@ class Pipeline:
         # A run that was waiting or paused stays so after a settings change;
         # a running one keeps running.
         was_paused = self.pausable and self.playback.paused
+        if paused is not None:
+            was_paused = paused
         self.stop()
         self.config = candidate
         self.clocks = self.config.clock_registry()

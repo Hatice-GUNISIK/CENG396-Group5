@@ -202,6 +202,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.pipeline.restart(**updates)
                 self._send_json(self.pipeline.status())
                 return
+            if route == "/api/reset":
+                try:
+                    self.pipeline.reset()
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=409)
+                    return
+                self._send_json(self.pipeline.status())
+                return
             if route == "/api/playback":
                 if "paused" not in body:
                     self._send_json({"error": "paused (true or false) is required"}, status=400)

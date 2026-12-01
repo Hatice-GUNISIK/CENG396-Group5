@@ -77,7 +77,9 @@ h2 .unit,h2 .scale,h3 .unit{text-transform:none;letter-spacing:0;font-weight:400
 .chip.warn{border-color:var(--warn-line);color:var(--warn)}
 .chip.bad{border-color:var(--bad);color:var(--bad);font-weight:650}
 .chip.rec{border-color:var(--bad);color:var(--bad);font-weight:700}
-.topActions{display:flex;gap:.35rem}
+.topActions{display:flex;gap:.35rem;align-items:center}
+.topGap{width:.9rem}
+body.mode-live .notLive{display:none}
 .icon{
   width:34px;height:30px;display:grid;place-items:center;font-size:.95rem;
   background:var(--panel-2);color:var(--muted);border:1px solid var(--line-2);
