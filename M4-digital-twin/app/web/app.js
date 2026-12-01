@@ -425,24 +425,29 @@ function renderStructure(state) {
     "font-size": 9 }, "table"));
 
   const placed = {};
+  // Before the first start nothing is missing yet: draw calm grey outlines,
+  // not the amber "NO DATA" that marks a real gap.
+  const waiting = waitingToStart();
+  const gapColor = waiting ? palette.muted : palette.warn;
   const layer = (key, label, y, w, h, mm, colorKey) => {
     const known = mm !== null;
     const x = known ? xOf(mm) : CENTRE;
     const color = palette.channel[colorKey || key] || palette.muted;
     svg.appendChild(node("rect", {
       x: x - w / 2, y, width: w, height: h, rx: 3,
-      fill: known ? color : palette.warn, "fill-opacity": known ? 0.22 : 0.08,
-      stroke: known ? color : palette.warn,
+      fill: known ? color : gapColor, "fill-opacity": known ? 0.22 : 0.08,
+      stroke: known ? color : gapColor,
       "stroke-width": known ? 1.4 : 1.6,
       "stroke-dasharray": known ? "" : "6 4",
     }));
     if (!known) {
       svg.appendChild(node("text", { x: CENTRE, y: y + h / 2 + 3.5, "font-size": 9.5,
-        "font-weight": 700, fill: palette.warn, "text-anchor": "middle" }, "NO DATA"));
+        "font-weight": 700, fill: gapColor, "text-anchor": "middle" },
+        waiting ? "WAITING" : "NO DATA"));
     }
     svg.appendChild(node("text", {
       x: 8, y: y + h / 2 + 3.5, "font-size": 9.5,
-      fill: known ? palette.muted : palette.warn, "font-weight": known ? 400 : 700,
+      fill: known || waiting ? palette.muted : palette.warn, "font-weight": known || waiting ? 400 : 700,
     }, label));
     placed[key] = known ? { x, y, h } : null;
     return placed[key];
@@ -609,17 +614,22 @@ function renderChips(payload, health, state) {
   if (stale) notes.push(`${stale} stale`);
   if (bad) notes.push(`${bad} disconnected`);
   if (unmapped) notes.push(`${unmapped} unmapped`);
+  const waiting = waitingToStart();
   streams.textContent = health.length
     ? `${live}/${health.length} live${notes.length ? ` · ${notes.join(" · ")}` : ""}`
-    : "no sources";
+    : waiting ? "ready" : "no sources";
   streams.className = "chip" + (bad ? " bad"
-    : (stale || unmapped || !health.length) ? " warn" : " ok");
+    : (stale || unmapped || (!health.length && !waiting)) ? " warn" : " ok");
 
   const gaps = missingData(state);
   const hint = el("drawerHint");
   const all = [...notes, ...gaps];
-  hint.textContent = all.length ? all.join(" · ") : "all sources live, all channels have data";
-  hint.className = "drawerHint" + (bad ? " bad" : all.length ? " warn" : " ok");
+  hint.textContent = all.length ? all.join(" · ")
+    : waiting ? "ready · press Space to start"
+    : !health.length ? "no sources yet"
+    : "all sources live, all channels have data";
+  hint.className = "drawerHint" + (bad ? " bad" : all.length ? " warn"
+    : waiting || !health.length ? "" : " ok");
 
   const trial = el("chipTrial");
   if (payload.recording) {
@@ -973,7 +983,8 @@ function abFreshness(health) {
   if (status && status.playback && status.playback.paused) {
     // A pause is the operator's choice: the picture stays in full colour and
     // the band at the top says it is paused.
-    return { text: `paused${at}`, klass: "paused", frozen: true, dim: false };
+    return { text: last === null ? "waiting for you to start" : `paused${at}`,
+             klass: "paused", frozen: true, dim: false };
   }
   const cv = (health || []).find((h) => h.source === "cv_sim");
   if (!cv || cv.state !== "live") {
@@ -1204,6 +1215,11 @@ function connect() {
 let pauseHeldUntil = 0;     // ignore stream frames sent before the server answered
 let bandNoteUntil = 0;       // a short note in the pause band, e.g. "cannot pause"
 
+// The run is set up but the operator has not started it yet.
+function waitingToStart() {
+  return Boolean(status && status.playback && status.playback.paused) && latestTime() === null;
+}
+
 function latestTime() {
   let t = -Infinity;
   for (const entry of series.values()) {
@@ -1227,7 +1243,11 @@ function showPaused(paused, pausable) {
   band.classList.toggle("hidden", !paused);
   if (paused) {
     const t = latestTime();
-    band.textContent = `❚❚  PAUSED${t === null ? "" : ` at t = ${(t / 1000).toFixed(2)} s`}  ·  press Space to continue`;
+    const what = status && status.source_mode === "replay" ? "replay" : "simulation";
+    // Nothing has run yet: the dashboard is waiting for the operator.
+    band.textContent = t === null
+      ? `▶  READY  ·  press Space to start the ${what}`
+      : `❚❚  PAUSED at t = ${(t / 1000).toFixed(2)} s  ·  press Space to continue`;
   }
 }
 

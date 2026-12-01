@@ -65,6 +65,10 @@ class AppConfig:
     # late. Illustrative settings for the simulation, not measured properties.
     mock_control_gain: float = 0.85
     mock_control_latency_ms: float = 40.0
+    # The dashboard starts with the simulation or replay waiting for the
+    # operator (Space or the play button). Library use and tests keep the old
+    # behaviour of running at once.
+    start_paused: bool = False
     # Live fault switches, for demonstrating the failure handling on screen.
     # A switched-on fault holds until it is switched off.
     fault_marker_loss: bool = False

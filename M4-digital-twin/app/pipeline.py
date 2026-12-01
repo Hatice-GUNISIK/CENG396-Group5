@@ -155,10 +155,17 @@ class Pipeline:
             return "UNKNOWN"
         return "ON" if self.config.simulated_control_on else "OFF"
 
-    def start(self) -> None:
+    def start(self, paused=None) -> None:
+        """Start the source. `paused` holds a mock simulation or a replay at
+        t = 0 until the operator starts it; by default only the very first
+        start of a dashboard waits, if the configuration asks for it."""
         if self._thread is not None:
             return
+        if paused is None:
+            paused = self.config.start_paused and self.run_id == 0
         self.playback = PlaybackClock()
+        if paused and self.pausable:
+            self.playback.pause()
         self.run_id += 1
         self._adapter = self._build_adapter()
         self._stop.clear()
@@ -183,6 +190,9 @@ class Pipeline:
         if unknown:
             raise ValueError(f"unknown settings: {sorted(unknown)}")
         candidate = dataclasses.replace(self.config, **config_updates).validate()
+        # A run that was waiting or paused stays so after a settings change;
+        # a running one keeps running.
+        was_paused = self.pausable and self.playback.paused
         self.stop()
         self.config = candidate
         self.clocks = self.config.clock_registry()
@@ -197,7 +207,7 @@ class Pipeline:
             self._ab_counter = 0
             self._ab_last_t = None
             self.started_ms = _now_ms()
-        self.start()
+        self.start(paused=was_paused)
 
     # -- pause / resume ----------------------------------------------------
     @property

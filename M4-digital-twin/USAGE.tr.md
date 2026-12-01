@@ -14,8 +14,9 @@ cd M4-digital-twin
 python3 -m app
 ```
 
-Sonra tarayıcıda `http://127.0.0.1:8765` adresini açın. Kapatmak için terminalde
-Ctrl+C.
+Sonra tarayıcıda `http://127.0.0.1:8765` adresini açın. Simülasyon kendiliğinden
+başlamaz: Space'e (ya da ▶ düğmesine) basana kadar en üstte "READY" bandı bekler.
+Sunucuyu kapatmak için terminalde Ctrl+C.
 
 Port doluysa başka port verin: `python3 -m app --port 9000`
 
@@ -76,8 +77,9 @@ Verinin yüzde 60'ından azı varsa RMS hesaplanmaz, "—" görünür.
 
 ## Kontroller
 
-- **Space:** simülasyonu veya replay'i duraklatır, tekrar basınca kaldığı yerden
-  devam eder. Canlı veri duraklatılamaz.
+- **Space:** açılıştan sonra simülasyonu veya replay'i başlatır, duraklatır ve
+  kaldığı yerden devam ettirir. Ayar değiştirince duraklamış bir koşu duraklamış,
+  çalışan bir koşu çalışır kalır. Canlı veri duraklatılamaz.
 - **F:** sunum modu. Sağdaki ayar sütununu gizler.
 - **Test input kartı:** dalga şekli, genlik, frekans, kontrolcü kazancı ve gecikmesi.
   Sayıyı yazınca bir saniye içinde kendisi uygulanır. Geçersiz değer reddedilir,
@@ -96,6 +98,7 @@ python3 -m app --waveform square --frequency 0.4
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
 python3 -m app --control off --amplitude 14
 python3 -m app --trial-root ~/Desktop/kayitlar
+python3 -m app --autostart          # Space beklemeden hemen başlat
 ```
 
 Dalga seçenekleri: zero, constant, sine, square, triangle, sawtooth, multitone, chirp,

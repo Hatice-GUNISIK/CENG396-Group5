@@ -14,7 +14,9 @@ cd M4-digital-twin
 python3 -m app
 ```
 
-Then open `http://127.0.0.1:8765` in a browser. Press Ctrl+C in the terminal to stop it.
+Then open `http://127.0.0.1:8765` in a browser. The simulation does not start by itself:
+a "READY" band waits at the top until you press Space (or the ▶ button). Press Ctrl+C
+in the terminal to stop the server.
 
 If the port is taken, pick another one: `python3 -m app --port 9000`
 
@@ -78,8 +80,9 @@ is shown.
 
 ## Controls
 
-- **Space:** pauses the simulation or the replay. Press it again to continue from
-  the same point. Live data cannot be paused.
+- **Space:** starts the simulation or the replay after launch, pauses it, and
+  continues it from the same point. Changing a setting keeps a paused run paused and
+  a running one running. Live data cannot be paused.
 - **F:** presentation mode. Hides the settings column on the right.
 - **Test input card:** waveform, amplitude, frequency, controller gain and latency.
   A typed number is applied by itself within a second. An invalid value is rejected
@@ -97,6 +100,7 @@ python3 -m app --waveform square --frequency 0.4
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
 python3 -m app --control off --amplitude 14
 python3 -m app --trial-root ~/Desktop/recordings
+python3 -m app --autostart          # start at once, without waiting for Space
 ```
 
 Waveforms: zero, constant, sine, square, triangle, sawtooth, multitone, chirp, step,

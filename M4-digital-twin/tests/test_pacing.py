@@ -111,13 +111,55 @@ class PipelinePauseTests(unittest.TestCase):
         adapter = self.pipeline._adapter
         self.assertEqual((adapter.control_gain, adapter.control_latency_ms), (0.6, 80.0))
 
-    def test_restart_after_pause_runs(self):
+    def test_restart_keeps_a_pause_and_resumes_cleanly(self):
         self.pipeline.set_paused(True)
         self.pipeline.restart(simulated_base_amplitude_mm=4.0)
-        self.assertFalse(self.pipeline.playback_state()["paused"])
+        self.assertTrue(self.pipeline.playback_state()["paused"],
+                        "changing a setting does not start a paused run")
+        self.pipeline.set_paused(False)
         time.sleep(0.5)
         self.assertTrue(self._base_times())
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StartPausedTests(unittest.TestCase):
+    """The dashboard waits for the operator before the first run moves."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="strata-start-")
+        self.pipeline = Pipeline(AppConfig(trial_root=self.root, start_paused=True))
+
+    def tearDown(self):
+        self.pipeline.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _count(self):
+        buffer = self.pipeline.buffers.get("cv_sim", "BASE")
+        return len(buffer.points) if buffer else 0
+
+    def test_nothing_moves_until_the_operator_starts(self):
+        self.pipeline.start()
+        time.sleep(0.8)
+        self.assertEqual(self._count(), 0)
+        self.assertTrue(self.pipeline.playback_state()["paused"])
+        self.pipeline.set_paused(False)
+        time.sleep(0.8)
+        self.assertGreater(self._count(), 0)
+
+    def test_settings_change_keeps_the_waiting_state(self):
+        self.pipeline.start()
+        self.pipeline.restart(simulated_base_amplitude_mm=5.0)
+        time.sleep(0.6)
+        self.assertEqual(self._count(), 0, "still waiting after a settings change")
+        self.pipeline.set_paused(False)
+        self.pipeline.restart(simulated_base_amplitude_mm=6.0)
+        time.sleep(0.6)
+        self.assertGreater(self._count(), 0, "a running simulation keeps running")
+
+    def test_live_mode_never_waits(self):
+        self.pipeline.config.source_mode = "live"
+        self.assertFalse(self.pipeline.pausable)
+        self.pipeline.config.source_mode = "simulated"

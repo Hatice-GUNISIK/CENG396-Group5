@@ -80,11 +80,14 @@ def main(argv=None) -> int:
                         choices=("marker-loss", "reference-loss", "imu-dropout",
                                  "imu-saturation", "duplicates", "unmapped-imu-clock"),
                         help="inject a fault that holds for the whole run; repeatable")
+    parser.add_argument("--autostart", action="store_true",
+                        help="start the simulation or replay at once instead of waiting for Space")
     parser.add_argument("--verbose", action="store_true", help="log every HTTP request")
     args = parser.parse_args(argv)
 
     try:
         config = build_config(args)
+        config.start_paused = not args.autostart
     except ConfigError as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2
@@ -102,6 +105,8 @@ def main(argv=None) -> int:
         print(f"  waveform    : {config.build_waveform().label}")
         print(f"  faults      : {config.build_faults().summary()}")
     print(f"  trial root  : {config.trial_root_path()}")
+    if config.start_paused and config.source_mode != "live":
+        print("  waiting     : press Space (or the play button) in the dashboard to start")
     print("  press Ctrl+C to stop")
     try:
         server.serve()
