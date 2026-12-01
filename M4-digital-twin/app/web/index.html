@@ -17,9 +17,9 @@
 
   <div class="chips" id="chips">
     <span class="chip chip-origin" id="chipOrigin">—</span>
-    <span class="chip" id="chipControl">control —</span>
-    <span class="chip" id="chipStreams">—</span>
-    <span class="chip" id="chipTrial">no trial</span>
+    <span class="chip notMock" id="chipControl">control —</span>
+    <span class="chip notMock" id="chipStreams">—</span>
+    <span class="chip notMock" id="chipTrial">no trial</span>
   </div>
 
   <div class="topActions">
@@ -43,7 +43,7 @@
 
     <section class="stage">
       <div class="stageView">
-        <h2><span class="ttl">Measured front view</span> <span class="scale" id="scaleNote">—</span></h2>
+        <h2><span class="ttl">Measured front view</span> <span class="tag mockOnly" id="frontMode">STABILIZER ON</span> <span class="scale" id="scaleNote">—</span></h2>
         <div class="twinWrap">
           <svg id="structure" viewBox="0 0 420 330" role="img"
                aria-label="Measured one-axis structure view"></svg>
@@ -191,6 +191,7 @@
         <input id="replayPath" type="text" placeholder="examples/cv_mock.jsonl" autocomplete="off">
       </label>
       <button id="applySource" type="button" class="wide">Apply</button>
+      <p class="hint" id="actionResult"></p>
       <p class="hint error" id="sourceError"></p>
       <p class="hint mockOnly">Mock control sets what the simulated M1 reports. This dashboard
         issues no motor or safety command in any mode.</p>
@@ -198,17 +199,16 @@
         or safety command.</p>
     </section>
 
-    <section class="card">
+    <section class="card notMock">
       <h2>Trial</h2>
       <input id="trialName" type="text" placeholder="trial name (optional)" autocomplete="off">
       <div class="pair">
         <button id="startTrial" type="button" class="primary">Start recording</button>
         <button id="stopTrial" type="button" disabled>Stop</button>
       </div>
-      <p class="hint" id="actionResult"></p>
     </section>
 
-    <details class="card collapsible">
+    <details class="card collapsible notMock">
       <summary><h2>Compare &amp; export</h2></summary>
       <div class="pair">
         <label class="field"><span>OFF trial</span><select id="offTrial"></select></label>

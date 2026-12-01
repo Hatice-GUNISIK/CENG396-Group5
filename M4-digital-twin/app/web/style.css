@@ -183,6 +183,7 @@ body.focus .lgToggle,body.focus .legend label.off{display:none}
 body.mode-live .mockOnly, body.mode-replay .mockOnly{display:none}
 body:not(.mode-replay) .replayOnly{display:none}
 body:not(.mode-live) .liveOnly{display:none}
+body.mode-simulated .notMock{display:none}
 .producers{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
 .producers li{border:1px solid var(--line);border-radius:8px;padding:.45rem .55rem;
   background:var(--panel-2);font-size:.74rem}

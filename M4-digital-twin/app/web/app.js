@@ -600,9 +600,14 @@ function renderChips(payload, health, state) {
     : originLabel;
   origin.className = `chip chip-origin${payload.data_origin === "LIVE" ? " live" : ""}`;
 
+  const front = el("frontMode");
+  const frontOn = payload.control_mode === "ON";
+  front.textContent = frontOn ? "STABILIZER ON" : "STABILIZER OFF";
+  front.className = `tag mockOnly ${frontOn ? "on" : "off"}`;
+
   const control = el("chipControl");
   control.textContent = `control ${payload.control_mode} (reported)`;
-  control.className = "chip" + (payload.control_mode === "UNKNOWN" ? " warn" : "");
+  control.className = "chip notMock" + (payload.control_mode === "UNKNOWN" ? " warn" : "");
 
   // Problems must stay visible even when the diagnostics drawer is shut.
   const live = health.filter((h) => h.state === "live").length;
@@ -618,7 +623,7 @@ function renderChips(payload, health, state) {
   streams.textContent = health.length
     ? `${live}/${health.length} live${notes.length ? ` · ${notes.join(" · ")}` : ""}`
     : waiting ? "ready" : "no sources";
-  streams.className = "chip" + (bad ? " bad"
+  streams.className = "chip notMock" + (bad ? " bad"
     : (stale || unmapped || (!health.length && !waiting)) ? " warn" : " ok");
 
   const gaps = missingData(state);
@@ -636,12 +641,12 @@ function renderChips(payload, health, state) {
     const rec = payload.recording;
     trial.textContent = `REC ${rec.trial_id} · ${rec.sample_count}`
       + (rec.complete ? "" : " · INCOMPLETE");
-    trial.className = "chip rec";
+    trial.className = "chip notMock rec";
     el("startTrial").disabled = true;
     el("stopTrial").disabled = false;
   } else {
     trial.textContent = "no trial";
-    trial.className = "chip";
+    trial.className = "chip notMock";
     el("startTrial").disabled = false;
     el("stopTrial").disabled = true;
   }
