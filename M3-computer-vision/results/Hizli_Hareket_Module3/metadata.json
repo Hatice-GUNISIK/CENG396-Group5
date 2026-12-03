@@ -1,0 +1,120 @@
+{
+  "trial_id": "Hizli_Hareket_Module3",
+  "video": "Hizli_Hareket_Module3.MOV",
+  "image_size": [
+    1080,
+    1920
+  ],
+  "timing_basis": "video_timestamps",
+  "scale": {
+    "method": "reference_distance"
+  },
+  "zero": {
+    "along_axis_px": {
+      "BASE": 3.767127487022394,
+      "FLOOR_1": 2.5421820968323394,
+      "FLOOR_2": 0.016804676753605786,
+      "FLOOR_3": -1.6459034194778353
+    },
+    "noise_px": {
+      "BASE": 0.012780835574711744,
+      "FLOOR_1": 0.012903505785725944,
+      "FLOOR_2": 0.01677970685617865,
+      "FLOOR_3": 0.017224141110952024
+    },
+    "noise_mm": {
+      "BASE": 0.0054737130011615785,
+      "FLOOR_1": 0.0055262495919782394,
+      "FLOOR_2": 0.007186329801165341,
+      "FLOOR_3": 0.007376669904071284
+    },
+    "mm_per_px": 0.42827505049763004,
+    "mm_per_px_std": 1.200066520680723e-05,
+    "reference_length_px": 698.1494711228246,
+    "reference_angle_deg": 90.36529822380815,
+    "marker_side_px": {
+      "0": 88.72585310632351,
+      "1": 90.27556757668012,
+      "21": 89.7919286995313,
+      "22": 89.82649074307135,
+      "23": 89.81709944725893,
+      "10": 89.82747740030712
+    },
+    "marker_edges_px": {
+      "0": [
+        88.38926967604128,
+        88.80424355213381,
+        88.74394600232665,
+        88.95051085637525
+      ],
+      "1": [
+        90.68079524270867,
+        89.91631411728847,
+        90.73423156472863,
+        89.78003538546605
+      ],
+      "21": [
+        89.99877769638462,
+        89.6784692144945,
+        89.82438917103667,
+        89.65089654627474
+      ],
+      "22": [
+        90.1046345084307,
+        89.59300991037654,
+        90.10322521516544,
+        89.50828027337523
+      ],
+      "23": [
+        90.06269766648498,
+        89.69202151814227,
+        89.93549240333316,
+        89.5659442648925
+      ],
+      "10": [
+        89.79220032196318,
+        89.85232674577446,
+        89.52904436394725,
+        90.14682885491385
+      ]
+    },
+    "samples": 30
+  },
+  "warnings": [],
+  "config": {
+    "dictionary": "DICT_4X4_50",
+    "references": {
+      "REF_LEFT": 0,
+      "REF_RIGHT": 1
+    },
+    "targets": {
+      "BASE": 10,
+      "FLOOR_1": 21,
+      "FLOOR_2": 22,
+      "FLOOR_3": 23
+    },
+    "marker_size_mm": 38.5,
+    "reference_distance_mm": 299.0,
+    "x_sign": 1,
+    "zero_samples": 30,
+    "zero_max_frames": 150,
+    "zero_max_std_px": 0.5,
+    "confidence_threshold": 0.5,
+    "min_side_px": 20,
+    "sharpness_low": 10.0,
+    "sharpness_high": 50.0,
+    "loss_threshold_frames": 3,
+    "reference_max_rotation_deg": 1.0,
+    "reference_max_stretch_percent": 0.5,
+    "max_edge_change_percent": 2.0,
+    "warn_percent": 3.0
+  },
+  "lens_correction": "none",
+  "validated": false,
+  "note": "Demonstration output. Accuracy has not been validated.",
+  "versions": {
+    "python": "3.9.6",
+    "opencv": "4.13.0",
+    "numpy": "2.0.2"
+  }
+}

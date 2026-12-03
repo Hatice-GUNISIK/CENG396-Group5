@@ -1,0 +1,12 @@
+{"type": "marker_lost", "id": 10, "frame_id": 46, "t_ms": 1533.3333333333335}
+{"type": "marker_lost", "id": 21, "frame_id": 160, "t_ms": 5333.333333333334}
+{"type": "marker_lost", "id": 0, "frame_id": 167, "t_ms": 5566.666666666667}
+{"type": "marker_lost", "id": 1, "frame_id": 168, "t_ms": 5600.000000000001}
+{"type": "marker_recovered", "id": 0, "frame_id": 252, "t_ms": 8400.0}
+{"type": "marker_recovered", "id": 1, "frame_id": 264, "t_ms": 8800.0}
+{"type": "marker_recovered", "id": 21, "frame_id": 281, "t_ms": 9366.666666666668}
+{"type": "marker_recovered", "id": 10, "frame_id": 290, "t_ms": 9666.666666666668}
+{"type": "marker_lost", "id": 23, "frame_id": 368, "t_ms": 12266.666666666668}
+{"type": "marker_lost", "id": 22, "frame_id": 392, "t_ms": 13066.666666666668}
+{"type": "marker_recovered", "id": 22, "frame_id": 535, "t_ms": 17833.333333333336}
+{"type": "marker_recovered", "id": 23, "frame_id": 539, "t_ms": 17966.666666666668}
