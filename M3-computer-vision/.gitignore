@@ -6,3 +6,4 @@ synthetic.mp4
 synthetic_truth.csv
 *.MOV
 *.mov
+!videos/*.MOV
