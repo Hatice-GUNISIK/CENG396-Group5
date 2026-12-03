@@ -1,0 +1,14 @@
+{"type": "marker_lost", "id": 10, "frame_id": 303, "t_ms": 10100.000000000002}
+{"type": "marker_recovered", "id": 10, "frame_id": 304, "t_ms": 10133.333333333334}
+{"type": "marker_lost", "id": 10, "frame_id": 546, "t_ms": 18200.000000000004}
+{"type": "marker_recovered", "id": 10, "frame_id": 594, "t_ms": 19800.0}
+{"type": "marker_lost", "id": 10, "frame_id": 673, "t_ms": 22433.333333333332}
+{"type": "marker_recovered", "id": 10, "frame_id": 674, "t_ms": 22466.666666666668}
+{"type": "marker_lost", "id": 10, "frame_id": 687, "t_ms": 22900.000000000004}
+{"type": "marker_recovered", "id": 10, "frame_id": 708, "t_ms": 23600.0}
+{"type": "marker_lost", "id": 10, "frame_id": 993, "t_ms": 33100.0}
+{"type": "marker_recovered", "id": 10, "frame_id": 996, "t_ms": 33200.0}
+{"type": "marker_lost", "id": 10, "frame_id": 1011, "t_ms": 33700.0}
+{"type": "marker_lost", "id": 23, "frame_id": 1013, "t_ms": 33766.666666666664}
+{"type": "marker_recovered", "id": 23, "frame_id": 1014, "t_ms": 33800.00000000001}
+{"type": "marker_recovered", "id": 10, "frame_id": 1038, "t_ms": 34600.0}
