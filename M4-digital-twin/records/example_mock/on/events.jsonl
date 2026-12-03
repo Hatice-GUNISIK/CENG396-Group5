@@ -1,0 +1,2 @@
+{"schema_version": 1, "type": "event", "source": "m4", "trial_id": "example_mock-on", "kind": "trial_start", "severity": "info", "source_t_ms": null, "trial_t_ms": null, "clock_map_id": null, "synchronized": false, "reason": "trial started from SIMULATED source", "detail": {"source_mode": "simulated"}}
+{"schema_version": 1, "type": "event", "source": "m4", "trial_id": "example_mock-on", "kind": "trial_stop", "severity": "info", "source_t_ms": null, "trial_t_ms": null, "clock_map_id": null, "synchronized": false, "reason": "operator stop", "detail": {}}

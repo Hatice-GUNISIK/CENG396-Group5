@@ -38,7 +38,7 @@ IMU_REFERENCE_FRAME = "configured_sensor_x"
 
 # Mock simulation: one IMU on every layer, all on one board, so one clock and
 # one timestamp per reading - the record shape proposed to Module 2 in
-# contracts/M2_IMU_DIRECTIVE.md. The real installation may use fewer sensors;
+# EXPECTATIONS.md, section 3. The real installation may use fewer sensors;
 # live mode takes whatever Module 2 actually reports.
 # (sensor id in the record, channel name in Digital Twin and Analytics)
 IMU_SENSORS = (

@@ -3,12 +3,15 @@
 English: [README.md](README.md)
 
 **Sorumlular:** Semih Çakır ve Enes Taha Kılıç
-**Durum:** Üç modlu, çalışan yerel panel: mock simülasyon, replay ve canlı. Canlı mod
-bugün Modül 3'ü okuyabiliyor. Modül 1 ve Modül 2'nin formatları henüz belli değil.
-Hiçbir yerde fiziksel ölçüm yapıldığı iddia edilmiyor.
+**Durum (3 Aralık 2026):** Üç modlu, çalışan yerel panel: mock simülasyon, replay ve
+canlı. Canlı mod bugün Modül 3'ü okuyabiliyor. Modül 1 ve Modül 2'nin formatları
+henüz belli değil. Aynı sarsıntıyla yapılmış iki koşudan oluşan OFF/ON kayıtları
+alınabiliyor, oynatılabiliyor ve karşılaştırılabiliyor. Hiçbir yerde fiziksel ölçüm
+yapıldığı iddia edilmiyor.
 
-Kısa kılavuzlar: [USAGE.tr.md](USAGE.tr.md) (nasıl çalıştırılır, nasıl kullanılır) ve
-[TODO.tr.md](TODO.tr.md) (eksikler ve M1-M3'ten beklediklerimiz).
+Kısa kılavuzlar: [USAGE.tr.md](USAGE.tr.md) (nasıl çalıştırılır, nasıl kullanılır),
+[EXPECTATIONS.tr.md](EXPECTATIONS.tr.md) (M1, M2 ve M3'ten beklediklerimiz ve nasıl
+koordine olmayı planladığımız) ve [TODO.tr.md](TODO.tr.md) (eksikler).
 **Tasarım temeli:** 5 Kasım 2026 planlama paketi. Uygulama 25 Kasım 2026'da başladı.
 
 Digital Twin and Analytics ölçümleri ve kontrol durumunu alır, zamanlarını ortak bir zamana oturtur,
@@ -36,14 +39,16 @@ python3 -m app --waveform square --frequency 0.4   # farklı bir test girdisi
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
 python3 -m app --replay examples/cv_mock.jsonl     # M3 formatındaki örneği oynat
 python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
-python3 -m app --port 9000 --trial-root ~/strata-trials --verbose
+python3 -m app --port 9000 --records-root ~/strata-records --verbose
+python3 -m app --autostart                          # Space beklemeden hemen başla
 python3 -m app --config my-config.json
 python3 -m app --live --m3 127.0.0.1:5003           # gerçek kamera akışını oku
 ```
 
 Dalga şekli, genlik, frekans, mock kontrolcünün kazancı ve gecikmesi ve altı arıza,
-panel çalışırken arayüzden de değiştirilebilir. Space simülasyonu ya da replay'i
-duraklatır ve devam ettirir. F sunum modunu açıp kapatır.
+panel çalışırken arayüzden de değiştirilebilir. Simülasyon Space'e (ya da ▶'ye)
+basılana kadar t = 0'da bekler. Sonra Space duraklatır ve devam ettirir, R (ya da ↺)
+t = 0'a döner, F sunum modunu açıp kapatır.
 
 Bağımsız test paketini çalıştırıp kabul raporunu yazmak için:
 
@@ -57,7 +62,7 @@ python3 tools/run_verification.py --out ~/strata-trials/verification --json
 Birim testleri:
 
 ```sh
-python3 -m unittest discover -s tests -t . -v        # 134 test
+python3 -m unittest discover -s tests -t . -v        # 156 test
 ```
 
 Daha uzun bir sentetik örnek dosya üretmek için (repodakiler sadece 0-500 ms):
@@ -83,11 +88,11 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 | İvme grafiği | m/s², sadece tanımlı sensörler |
 | Kaynak sağlığı | Her kaynak için bekliyor / canlı / eski / bağlantı yok durumu. Kabul edilen, reddedilen, tekrar eden ve geçersiz ölçüm sayaçları, akışın saat eşlemesi olup olmadığı |
 | Verinin kaynağı | Üst çubukta `MOCK SIMULATION` / `REPLAY` etiketi her zaman görünür, OFF/ON karşılaştırmasında `SIMULATED` etiketi var. Oynatılan kayıt `recorded_origin` bilgisini korur |
-| Deneme kaydı | Kayıt başlatılır ve durdurulur, her deneme ayrı bir klasöre yazılır. Ham veri, normalize veri, olaylar ve özet ayrı dosyalarda |
+| Kayıtlar (OFF ve ON) | **Create new record** (Live) bir OFF ve bir ON koşusunu `records/<isim>/off` ve `/on` altına kaydeder. **Load record** (her modda) iki koşudan birini oynatır. İki koşu sarsıntının başladığı anda hizalanır ve aynı uzunluğa kesilir, sonra kat kat karşılaştırılır (RMS, tepe, azalma); yanında iki koşunun base girdisi gösterilir. Girdiler farklıysa, girdi programları farklıysa ya da bildirilen stabilizatör durumu etiketle uyuşmuyorsa uyarı çıkar. Yeniden çekilen koşu silinmez, `_discarded/` içine taşınır. `records/example_mock` mock'tan üretilmiş, her yerde mock olarak işaretli bir örnek |
+| Oynatma kontrolü | Mock ve replay t = 0'da duraklatılmış başlar (READY). Space oynatır/duraklatır, R aynı ayarlarla t = 0'a döner |
 | Metrikler | Tepe \|x\| ve zaman ağırlıklı RMS. Boşlukları hesaba katan kapsama oranı ve kabul eşiği |
-| OFF/ON karşılaştırması | Mock modda her kare aynı taban örneğinden stabilizör kapalı ve açık olarak hesaplanır ve canlı veriyle birlikte gelir. Akış durursa karşılaştırma da durur. Kat başına kayan pencere ve koşu boyu azalma gösterilir, formül tahmini "formül" diye etiketlenir. Kayıtlı denemelerde taban girdisi bağlamıyla `reduction_pct` ve karşılaştırılabilirlik uyarıları |
-| Dışa aktarma | Uzun biçimli CSV ve okunabilir HTML rapor |
-| Canlı bağlantılar | TCP üzerinden satır satır JSON, kopunca yeniden bağlanır. M3 okuyucusu hazır ve test edildi. M1 ve M2 bağlanabiliyor ama formatları belli olana kadar kayıtları yorumlanmadan saklanıyor (bkz. `INTEGRATION.md`, `contracts/M2_IMU_DIRECTIVE.md`) |
+| OFF/ON karşılaştırması (mock) | Mock modda her kare aynı taban örneğinden stabilizör kapalı ve açık olarak hesaplanır ve canlı veriyle birlikte gelir. Akış durursa karşılaştırma da durur. Kat başına kayan pencere ve koşu boyu azalma gösterilir, formül tahmini "formül" diye etiketlenir. Bir kayıt yüklendiğinde bu bölüm onun yerine ölçülmüş iki koşuyu gösterir |
+| Canlı bağlantılar | TCP üzerinden satır satır JSON, kopunca yeniden bağlanır. M3 okuyucusu hazır ve test edildi. M1 ve M2 bağlanabiliyor ama formatları belli olana kadar kayıtları yorumlanmadan saklanıyor (bkz. `EXPECTATIONS.tr.md`, `INTEGRATION.md`) |
 
 ## Bağımsız test
 
@@ -141,7 +146,8 @@ M4-digital-twin/
     buffers.py           F09 sınırlı kanal tamponları ve tekrar ayıklama
     metrics.py           F15 tepe, zaman ağırlıklı RMS, kapsama
     compare.py           F16 OFF/ON karşılaştırması ve uyarılar
-    recorder.py          F13/F14/F17/F18 deneme kaydı ve dışa aktarma
+    recorder.py          F13/F14/F17/F18 tek bir koşunun kaydı ve dışa aktarma
+    records.py           OFF/ON kayıtları: klasörler, hizalama, kesme, karşılaştırma
     pipeline.py          F03/F04/F10/F19 veri alma akışının yönetimi
     server.py            yerel HTTP ve Server-Sent Events
     pacing.py            duraklatılabilen oynatma saati (Space)
@@ -152,13 +158,15 @@ M4-digital-twin/
   contracts/
     normalized-sample.schema.json   iç örnek formatı (değişmedi)
     event.schema.json               iç olay kaydı (yeni)
-    M2_IMU_DIRECTIVE.md             Modül 2'ye gönderilen çıktı sözleşmesi
   examples/              sentetik örnek kayıtlar (değişmedi)
+  records/               OFF/ON kayıtları; git'te sadece example_mock paylaşılır
   tools/
     replay.py            eski replay aracı (değişmedi)
     make_fixture.py      daha uzun sentetik kayıt üretici
     run_verification.py  test paketini çalıştırıp kabul raporunu yazar
-  tests/                 134 test, sadece standart kütüphane
+    make_example_record.py  records/example_mock kaydını yeniden üretir
+  tests/                 156 test, sadece standart kütüphane
+  EXPECTATIONS.md, .tr.md  M1-M3'ten beklentiler ve koordinasyon planı
   INTEGRATION.md         varsayımlar, açık kararlar, doğrulama durumu
   USAGE.md, USAGE.tr.md  panelin kullanımı (İngilizce, Türkçe)
   TODO.md, TODO.tr.md    eksikler ve diğer modüllerden beklenenler
@@ -230,8 +238,10 @@ dosyaları.
 
 ## Sıradaki adımlar
 
-1. M1-M3 ile saat eşleme, sensör yerleşimi, birimler ve taşıma konusunda anlaşmak,
-   sonra üç canlı okuyucuyu `app/adapters/base.py` üzerine yazmak.
+1. M1-M3 ile saat eşleme, sensör yerleşimi, birimler ve taşıma konusunda anlaşmak
+   (bkz. `EXPECTATIONS.tr.md`), sonra M1 ve M2 okuyucularını `app/adapters/base.py`
+   üzerine yazmak. M1'in sarsıntı başladı/bitti olayları ve program bilgisi, bugün
+   OFF ve ON koşularını hizalamak için kullanılan başlangıç tespitinin yerini alacak.
 2. Sunum bilgisayarında uzun süreli tampon ve gecikme ölçümü (V19).
 3. Kaydedilmiş fiziksel bir deneme olduğunda replay eşdeğerliği (V20).
 

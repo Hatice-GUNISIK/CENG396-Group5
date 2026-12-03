@@ -1,0 +1,6 @@
+# Records are kept on this computer only; only the mock example is shared.
+*
+!.gitignore
+!example_mock/
+!example_mock/**
+example_mock/_discarded/

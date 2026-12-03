@@ -22,6 +22,7 @@ from .metrics import metrics_for_buffers
 from .model import Event
 from .pacing import PlaybackClock
 from .recorder import TrialRecorder, RecorderError
+from .records import RecordStore, RecordError
 
 DISPLAY_CHANNEL_ORDER = ["BASE", "FLOOR_1", "FLOOR_2", "FLOOR_3", "stage_relative_x"]
 
@@ -91,6 +92,12 @@ class Pipeline:
         self.rejections = deque(maxlen=100)
         self.recorder: Optional[TrialRecorder] = None
         self.recorder_error: Optional[str] = None
+        # OFF/ON records: the one being filled, the run being recorded into
+        # it, and the one loaded for playback (with the mode to go back to).
+        self.records = RecordStore(config.records_root_path())
+        self.active_record: Optional[str] = None
+        self.recording_run: Optional[str] = None
+        self.loaded_record: Optional[dict] = None
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
@@ -122,6 +129,8 @@ class Pipeline:
                 self.clocks, self.config.replay_path, speed=self.config.replay_speed,
                 recorded_origin=self.config.replay_recorded_origin,
                 playback=self.playback,
+                start_ms=self.config.replay_start_ms,
+                end_ms=self.config.replay_end_ms,
             )
         return SyntheticAdapter(
             self.clocks,
@@ -195,6 +204,12 @@ class Pipeline:
 
         The new settings are checked before anything stops: a rejected value
         leaves the running source untouched instead of halting it."""
+        if "source_mode" in config_updates or "replay_path" in config_updates:
+            # Choosing a source by hand ends a loaded record and plays a
+            # replay file whole.
+            self.loaded_record = None
+            config_updates.setdefault("replay_start_ms", None)
+            config_updates.setdefault("replay_end_ms", None)
         self._restart(config_updates)
 
     def _restart(self, config_updates, paused=None) -> None:
@@ -463,6 +478,7 @@ class Pipeline:
                     "complete": recorder.complete,
                     "failures": list(recorder.failures),
                     "duration_ms": recorder.duration_ms,
+                    "elapsed_s": time.monotonic() - recorder.started_monotonic,
                 }
             from . import __version__
             return {
@@ -477,6 +493,7 @@ class Pipeline:
                 "run_id": f"{self.boot_id}-{self.run_id}",
                 "ab_model": self.ab_model(),
                 "recording": recording,
+                "records": self.records_state(),
                 "recorder_error": self.recorder_error,
                 "duplicates": self.buffers.duplicates,
                 "late_samples": self.buffers.late_samples,
@@ -516,8 +533,109 @@ class Pipeline:
                 },
             }
 
+    # -- OFF/ON records ----------------------------------------------------
+    def records_state(self) -> dict:
+        active = None
+        if self.active_record:
+            try:
+                active = self.records.read(self.active_record)
+            except (OSError, ValueError, RecordError):
+                active = None
+        loaded = None
+        if self.loaded_record:
+            loaded = dict(self.loaded_record)
+        return {"active": active, "recording_run": self.recording_run, "loaded": loaded,
+                "can_create": self.config.source_mode == "live"}
+
+    def create_record(self, name=None, note="") -> dict:
+        if self.config.source_mode != "live":
+            raise RecordError("records are made from live data; switch to Live first")
+        if self.recorder is not None:
+            raise RecordError("stop the current recording first")
+        meta = self.records.create(name=name, origin="live", note=note)
+        self.active_record = meta["id"]
+        return self.records.read(meta["id"])
+
+    def open_record(self, record_id) -> dict:
+        """Continue filling an existing record (e.g. to record its ON run later)."""
+        if self.recorder is not None:
+            raise RecordError("stop the current recording first")
+        meta = self.records.read(record_id)
+        self.active_record = record_id
+        return meta
+
+    def start_run(self, run, allow_mock=False) -> dict:
+        if not self.active_record:
+            raise RecordError("create a record first")
+        if self.config.source_mode != "live" and not allow_mock:
+            raise RecordError("runs are recorded from live data")
+        if self.recorder is not None:
+            raise RecordError("a run is already recording")
+        directory = self.records.prepare_run(self.active_record, run)
+        self.records.set_input(self.active_record, run, self.input_wave())
+        result = self.start_trial(
+            trial_id=f"{self.active_record}-{run}", directory=directory,
+            extra={"record": self.active_record, "run_label": run.upper()})
+        self.recording_run = run
+        return result
+
+    def input_wave(self) -> dict:
+        """What shakes the structure in this run. The mock knows its own wave;
+        live shaking is made by Module 1, which does not report it yet."""
+        if self.config.source_mode == "simulated":
+            return {"source": "mock", "waveform": self.config.simulated_waveform,
+                    "amplitude_mm": self.config.simulated_base_amplitude_mm,
+                    "frequency_hz": self.config.simulated_frequency_hz}
+        return {"source": "module1", "program": None}
+
+    def stop_run(self) -> dict:
+        if self.recording_run is None:
+            raise RecordError("no run is recording")
+        try:
+            summary = self.stop_trial()
+        finally:
+            self.recording_run = None
+        return summary
+
+    def close_record(self) -> None:
+        if self.recorder is not None:
+            raise RecordError("stop the current recording first")
+        self.active_record = None
+
+    def load_record(self, record_id, run="off") -> dict:
+        if self.recorder is not None:
+            raise RecordError("stop the current recording first")
+        path = self.records.measurements_file(record_id, run)
+        meta = self.records.read(record_id)
+        origin = (meta["runs"][run] or {}).get("origin")
+        previous = (self.loaded_record or {}).get("previous_mode") or self.config.source_mode
+        # Switching OFF <-> ON of a record that is playing keeps playing.
+        keep_playing = bool(self.loaded_record) and not self.playback.paused
+        window = self.records.window(record_id, run)
+        self._restart({"source_mode": "replay", "replay_path": str(path),
+                       "replay_recorded_origin": "live" if origin == "live" else "synthetic",
+                       "replay_start_ms": window[0] if window else None,
+                       "replay_end_ms": window[1] if window else None},
+                      paused=not keep_playing)
+        self.loaded_record = {"id": record_id, "name": meta.get("name") or record_id,
+                              "run": run, "previous_mode": previous,
+                              "window_ms": list(window) if window else None,
+                              "runs": {r: bool((meta["runs"][r] or {}).get("has_data"))
+                                       for r in ("off", "on")}}
+        return self.records_state()
+
+    def unload_record(self) -> dict:
+        if not self.loaded_record:
+            return self.records_state()
+        previous = self.loaded_record.get("previous_mode") or "simulated"
+        if previous == "replay":
+            previous = "simulated"
+        self.loaded_record = None
+        self._restart({"source_mode": previous}, paused=True)
+        return self.records_state()
+
     # -- trial lifecycle ---------------------------------------------------
-    def start_trial(self, trial_id=None, note=None) -> dict:
+    def start_trial(self, trial_id=None, note=None, directory=None, extra=None) -> dict:
         with self._lock:
             if self.recorder is not None:
                 raise RecorderError("a trial is already recording")
@@ -533,6 +651,7 @@ class Pipeline:
             },
             "note": note or "",
         }
+        metadata.update(extra or {})
         recorder = TrialRecorder(
             root=self.config.trial_root_path(),
             trial_id=trial_id or f"{self.data_origin.lower()}-{stamp}",
@@ -540,6 +659,7 @@ class Pipeline:
             recorded_origin=self.recorded_origin,
             control_mode=self.control_mode(),
             metadata=metadata,
+            directory=directory,
         )
         with self._lock:
             self.recorder = recorder

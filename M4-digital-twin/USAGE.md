@@ -92,8 +92,26 @@ is shown.
 - **Inject a fault card:** a fault stays on for as long as its box is ticked. There are
   six: roof marker lost, camera reference lost, IMU feed dropped, IMU saturated,
   repeated frames, IMU clock not mapped.
-- **Trial card:** starts and stops a recording. Recordings go to `~/strata-trials/`.
-- **Compare & export:** compares two recordings and writes CSV and HTML reports.
+
+## Records (OFF vs ON with real data)
+
+A record is two runs with the same shaking: one with the stabilizer OFF, one with it
+ON. Records are kept in `records/`, one folder each (`record_001/off`, `record_001/on`).
+
+- **Create new record** (top right, Live mode only): give a name or leave it empty for
+  `record_001`, `record_002` and so on. Then press **● Record** on the OFF run, shake,
+  press **■ Stop**. Switch the stabilizer on Module 1, and do the same for the ON run.
+  A bad run can be recorded again; the old take is moved to `_discarded/`, not deleted.
+- The OFF/ON word is only a label. This dashboard does not switch the motor. If Module 1
+  reports a different state than the label, the comparison says so.
+- **Load record** (any mode): lists the records. Pick OFF or ON to play that run. The
+  bar at the top shows the record; switch between OFF and ON there, or close it with ✕.
+- While a record is loaded, the "Stabilizer OFF vs ON" section shows the two measured
+  runs: RMS per floor, the reduction, and the base input of both runs. If the shaking
+  was not the same (base input more than 25 % apart), a warning says so.
+- `records/example_mock` is made from the mock simulation so the screen can be shown
+  before the other modules are connected. It is marked as mock everywhere. To make it
+  again: `python3 tools/make_example_record.py`.
 
 ## Command line examples
 
@@ -101,7 +119,7 @@ is shown.
 python3 -m app --waveform square --frequency 0.4
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
 python3 -m app --control off --amplitude 14
-python3 -m app --trial-root ~/Desktop/recordings
+python3 -m app --records-root ~/Desktop/records
 python3 -m app --autostart          # start at once, without waiting for Space
 ```
 
@@ -110,7 +128,7 @@ impulse, noise.
 
 ## Tests
 
-Unit tests (134 tests):
+Unit tests (156 tests):
 
 ```sh
 python3 -m unittest discover -s tests -t .
@@ -136,6 +154,7 @@ app/adapters/   data sources: simulation, replay, live connection, M3 reader
 app/web/        browser interface
 contracts/      data formats and the directive sent to M2
 examples/       sample recordings
+records/        OFF/ON records (only the mock example is shared in git)
 tests/          unit tests
 tools/          test suite, sample file generator, original replay tool
 verification/   latest test report

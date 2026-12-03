@@ -3,13 +3,15 @@
 Türkçe: [README.tr.md](README.tr.md)
 
 **Owners:** Semih Çakır and Enes Taha Kılıç
-**Status:** runnable local dashboard with three modes: mock simulation, replay and
-live. Live mode reads Module 3 today; Module 1 and Module 2 formats are not agreed
-yet. No physical measurement is claimed anywhere.
+**Status (3 December 2026):** runnable local dashboard with three modes: mock
+simulation, replay and live. Live mode reads Module 3 today; Module 1 and Module 2
+formats are not agreed yet. OFF/ON records (two runs with the same shaking) can be
+recorded, played back and compared. No physical measurement is claimed anywhere.
 
-Quick guides: [USAGE.md](USAGE.md) (how to run and use it) and
-[TODO.md](TODO.md) (open items and what we need from M1-M3). Each has a Turkish
-version (`.tr.md`).
+Quick guides: [USAGE.md](USAGE.md) (how to run and use it),
+[EXPECTATIONS.md](EXPECTATIONS.md) (what we need from M1, M2 and M3 and how we plan
+to coordinate) and [TODO.md](TODO.md) (open items). Each has a Turkish version
+(`.tr.md`).
 **Design baseline:** 5 November 2026 planning package; implementation started
 25 November 2026.
 
@@ -39,14 +41,16 @@ python3 -m app --waveform square --frequency 0.4   # a different test input
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
 python3 -m app --replay examples/cv_mock.jsonl     # replay the M3-shaped fixture
 python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
-python3 -m app --port 9000 --trial-root ~/strata-trials --verbose
+python3 -m app --port 9000 --records-root ~/strata-records --verbose
+python3 -m app --autostart                          # start at once instead of waiting for Space
 python3 -m app --config my-config.json
 python3 -m app --live --m3 127.0.0.1:5003           # read the real camera stream
 ```
 
 The waveform, amplitude, frequency, mock controller gain and latency, and six
-faults can also be switched from the dashboard while it runs. Space pauses and
-resumes the simulation or a replay; F toggles presentation mode.
+faults can also be switched from the dashboard while it runs. The simulation
+waits at t = 0 until Space (or ▶) is pressed; Space then pauses and resumes, R (or
+↺) goes back to t = 0, F toggles presentation mode.
 
 Run the independent test suite and write the acceptance report:
 
@@ -60,7 +64,7 @@ python3 tools/run_verification.py --out ~/strata-trials/verification --json
 Run the unit tests:
 
 ```sh
-python3 -m unittest discover -s tests -t . -v        # 134 tests
+python3 -m unittest discover -s tests -t . -v        # 156 tests
 ```
 
 Generate a longer synthetic fixture (the committed ones are only 0-500 ms):
@@ -86,11 +90,11 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 | Acceleration chart | m/s², configured sensors only |
 | Source health | waiting / live / stale / disconnected per source, with accepted, rejected, duplicate and invalid-measurement counters, and whether the stream is clock-mapped |
 | Provenance | `MOCK SIMULATION` / `REPLAY` label always visible in the top bar, and a `SIMULATED` tag on the OFF/ON comparison; a replayed recording keeps `recorded_origin` |
-| Trial lifecycle | start/stop recording into a unique directory; raw, normalized, events and summary written separately |
+| Records (OFF vs ON) | **Create new record** (Live) records an OFF run and an ON run into `records/<name>/off` and `/on`; **Load record** (any mode) plays either run. Both runs are aligned at the moment the shaking starts and cut to the same length, then compared per floor (RMS, peak, reduction) next to the base input of both runs, with warnings when the inputs differ, the input programs differ or the reported stabilizer state disagrees with the label. A re-recorded run is moved to `_discarded/`, never deleted. `records/example_mock` is a mock-made example, labelled mock everywhere |
+| Playback control | mock and replay start paused at t = 0 (READY); Space plays/pauses, R resets to t = 0 with the same settings |
 | Metrics | peak \|x\| and time-weighted RMS with gap-aware coverage and an acceptance threshold |
-| OFF/ON comparison | mock mode: every frame is computed with the stabilizer OFF and ON from the same base sample and streamed with the live data, so the comparison stops when the stream stops; per-floor sliding-window and whole-run reduction, with the closed-form prediction labelled as a formula. Recorded trials: `reduction_pct` with base-input context and comparability warnings |
-| Export | long-form CSV plus a human-readable HTML report |
-| Live adapters | NDJSON over TCP with reconnect; M3 normalizer done and tested; M1 and M2 connected but logged raw until their formats are agreed (see `INTEGRATION.md`, `contracts/M2_IMU_DIRECTIVE.md`) |
+| OFF/ON comparison (mock) | mock mode: every frame is computed with the stabilizer OFF and ON from the same base sample and streamed with the live data, so the comparison stops when the stream stops; per-floor sliding-window and whole-run reduction, with the closed-form prediction labelled as a formula. When a record is loaded this section shows the two measured runs instead |
+| Live adapters | NDJSON over TCP with reconnect; M3 normalizer done and tested; M1 and M2 connected but logged raw until their formats are agreed (see `EXPECTATIONS.md`, `INTEGRATION.md`) |
 
 ## Independent testing
 
@@ -144,7 +148,8 @@ M4-digital-twin/
     buffers.py           F09 bounded per-channel buffers and deduplication
     metrics.py           F15 peak, time-weighted RMS, coverage
     compare.py           F16 OFF/ON comparison and comparability warnings
-    recorder.py          F13/F14/F17/F18 trial recording and export
+    recorder.py          F13/F14/F17/F18 recording of one run and export
+    records.py           OFF/ON records: folders, alignment, trimming, comparison
     pipeline.py          F03/F04/F10/F19 ingestion orchestration
     server.py            local HTTP + Server-Sent Events
     pacing.py            pausable playback clock (Space)
@@ -155,13 +160,15 @@ M4-digital-twin/
   contracts/
     normalized-sample.schema.json   internal numeric sample (unchanged)
     event.schema.json               internal event record (new)
-    M2_IMU_DIRECTIVE.md             output contract sent to Module 2
   examples/              synthetic fixtures (unchanged)
+  records/               OFF/ON records; only example_mock is shared in git
   tools/
     replay.py            original stdout replay CLI (unchanged)
     make_fixture.py      longer synthetic fixture generator
     run_verification.py  runs the suite and writes the acceptance report
-  tests/                 134 tests, standard library only
+    make_example_record.py  regenerates records/example_mock
+  tests/                 156 tests, standard library only
+  EXPECTATIONS.md, .tr.md  what we expect from M1-M3 and how we coordinate
   INTEGRATION.md         assumptions, open contract decisions, verification status
   USAGE.md, USAGE.tr.md  how to run and use the dashboard (English, Turkish)
   TODO.md, TODO.tr.md    open items and what we need from other modules
@@ -232,8 +239,10 @@ per-trial peak/RMS metrics, OFF/ON comparison, and exported data/report files.
 
 ## Next
 
-1. Agree clock mapping, sensor placement, units and transport with M1-M3, then
-   write the three live adapters against `app/adapters/base.py`.
+1. Agree clock mapping, sensor placement, units and transport with M1-M3 (see
+   `EXPECTATIONS.md`), then write the M1 and M2 readers against
+   `app/adapters/base.py`. M1's shaking-start/stop events and program description
+   will replace the onset detection used today to align OFF and ON runs.
 2. Long-run buffer and latency measurement (V19) on the demonstration laptop.
 3. Replay equivalence across a recorded physical trial (V20) once one exists.
 

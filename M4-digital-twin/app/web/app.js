@@ -175,6 +175,7 @@ function redrawCharts() {
   drawChart(el("dispChart"), shown(displacementSeries()), "mm");
   drawChart(el("accelChart"), shown(accelerationSeries()), "m/s²");
   drawAbStatic();
+  drawRecSection();
 }
 
 /* ---------------------------------------------------------------- charts */
@@ -631,20 +632,6 @@ function renderChips(payload, health, state) {
   hint.className = "drawerHint" + (bad ? " bad" : all.length ? " warn"
     : waiting || !health.length ? "" : " ok");
 
-  const trial = el("chipTrial");
-  if (payload.recording) {
-    const rec = payload.recording;
-    trial.textContent = `REC ${rec.trial_id} · ${rec.sample_count}`
-      + (rec.complete ? "" : " · INCOMPLETE");
-    trial.className = "chip notMock rec";
-    el("startTrial").disabled = true;
-    el("stopTrial").disabled = false;
-  } else {
-    trial.textContent = "no trial";
-    trial.className = "chip notMock";
-    el("startTrial").disabled = false;
-    el("stopTrial").disabled = true;
-  }
 }
 
 function renderControls(payload) {
@@ -1157,6 +1144,7 @@ function repaint(payload) {
   renderEvents(status);
   renderEffects(payload.state, payload.health, status);
   renderAb(payload, newAb);
+  renderRecords(status);
 
   const displacement = displacementSeries();
   const acceleration = accelerationSeries();
@@ -1191,23 +1179,6 @@ async function refreshMetrics() {
     renderMetrics(payload.metrics);
     renderSummary(payload.metrics);
   } catch (error) { /* a failed poll must not break the live view */ }
-}
-
-async function refreshTrials() {
-  try {
-    const payload = await (await fetch("/api/trials")).json();
-    const options = (payload.trials || []).map((trial) => {
-      const label = `${trial.trial_id} · ${trial.control_mode} · ${trial.origin}`
-        + (trial.complete ? "" : " · INCOMPLETE");
-      return `<option value="${trial.directory}">${label}</option>`;
-    }).join("");
-    for (const id of ["offTrial", "onTrial", "exportTrial"]) {
-      const select = el(id);
-      const previous = select.value;
-      select.innerHTML = options || '<option value="">no recorded trials</option>';
-      if (previous) select.value = previous;
-    }
-  } catch (error) { /* ignore */ }
 }
 
 function connect() {
@@ -1472,63 +1443,318 @@ function wire() {
   el("controlMode").addEventListener("change", applySource);
   el("sourceMode").addEventListener("change", applySource);
 
-  el("startTrial").addEventListener("click", async () => {
-    try {
-      const result = await post("/api/trial/start", { trial_id: el("trialName").value || null });
-      el("actionResult").textContent = `recording into ${result.directory}`;
-    } catch (error) { el("actionResult").textContent = `error: ${error.message}`; }
+}
+
+/* ------------------------------------------------------------- records */
+// Two runs with the same shaking - stabilizer OFF, then ON - kept together
+// in records/<id>/. The OFF/ON word is the operator's label; the motor is
+// switched on Module 1, never from here.
+let recState = null;          // status.records
+let recCompare = null;        // /api/record/compare for the loaded record
+let recCompareKey = null;
+
+const secText = (ms) => (ms === null || ms === undefined ? "—" : `${(ms / 1000).toFixed(1)} s`);
+
+function closePops(except) {
+  for (const id of ["createPanel", "loadPanel"]) {
+    if (id !== except) el(id).classList.add("hidden");
+  }
+  el("createRecordBtn").classList.toggle("open", !el("createPanel").classList.contains("hidden"));
+  el("loadRecordBtn").classList.toggle("open", !el("loadPanel").classList.contains("hidden"));
+}
+
+function togglePop(id) {
+  const open = el(id).classList.contains("hidden");
+  closePops(id);
+  el(id).classList.toggle("hidden", !open);
+  closePops(open ? id : null);
+  if (open && id === "loadPanel") refreshRecordList();
+  if (open && id === "createPanel" && !(recState && recState.active)) el("recordName").focus();
+}
+
+function runStateText(run, info, recording, recordingS) {
+  if (recording) return { text: `● recording ${recordingS.toFixed(1)} s`, klass: "live" };
+  if (!info) return { text: "not recorded", klass: "" };
+  if (info.recording) return { text: "interrupted", klass: "" };
+  if (!info.has_data) return { text: "no data was received · record again", klass: "warn" };
+  return { text: `✓ ${secText(info.duration_ms)} · ${info.sample_count} samples`
+    + (info.complete === false ? " · INCOMPLETE" : ""), klass: "done" };
+}
+
+function renderRecords(payload) {
+  recState = payload.records || null;
+  const rec = recState || {};
+  const recording = payload.recording;
+
+  const chip = el("chipRec");
+  chip.classList.toggle("hidden", !(recording && rec.recording_run));
+  if (recording && rec.recording_run) {
+    chip.textContent = `● REC ${rec.active ? rec.active.name : ""} · ${rec.recording_run.toUpperCase()} run · `
+      + `${(recording.elapsed_s || 0).toFixed(1)} s`;
+  }
+
+  const loaded = rec.loaded;
+  document.body.classList.toggle("recLoaded", Boolean(loaded));
+  el("chipLoaded").classList.toggle("hidden", !loaded);
+  if (loaded) {
+    el("loadedName").textContent = `RECORD ${loaded.name}`;
+    for (const run of ["off", "on"]) {
+      const button = el(run === "off" ? "playOff" : "playOn");
+      button.className = `segBtn ${run}${loaded.run === run ? " sel" : ""}`;
+      button.disabled = !loaded.runs[run];
+      button.title = loaded.runs[run] ? `Play the ${run.toUpperCase()} run` : `no ${run.toUpperCase()} run`;
+    }
+  }
+
+  const active = rec.active;
+  el("createStart").classList.toggle("hidden", Boolean(active));
+  el("createRuns").classList.toggle("hidden", !active);
+  if (active) {
+    el("activeName").textContent = active.name;
+    for (const run of ["off", "on"]) {
+      const isRec = rec.recording_run === run;
+      const state = runStateText(run, active.runs[run], isRec, (recording && recording.elapsed_s) || 0);
+      const stateEl = el(run === "off" ? "stateOff" : "stateOn");
+      const inputText = active.input_text && active.runs[run] ? ` · input ${active.input_text[run]}` : "";
+      stateEl.textContent = state.text + inputText;
+      stateEl.className = `runState ${state.klass}`;
+      const button = document.querySelector(`.runBtn[data-run="${run}"]`);
+      button.textContent = isRec ? "■ Stop" : active.runs[run] ? "● Record again" : "● Record";
+      button.classList.toggle("stop", isRec);
+      button.disabled = Boolean(rec.recording_run && !isRec);
+    }
+    el("loadActive").disabled = !active.complete || Boolean(rec.recording_run);
+    el("closeRecord").disabled = Boolean(rec.recording_run);
+  }
+  renderRecSection(loaded);
+}
+
+async function recordAction(route, body, errorId) {
+  if (errorId) el(errorId).textContent = "";
+  try {
+    return await post(route, body || {});
+  } catch (error) {
+    if (errorId) el(errorId).textContent = error.message;
+    return null;
+  }
+}
+
+async function refreshRecordList() {
+  el("loadError").textContent = "";
+  let payload;
+  try {
+    payload = await (await fetch("/api/records")).json();
+  } catch (error) {
+    el("loadError").textContent = "the dashboard server is not reachable";
+    return;
+  }
+  el("recordsRoot").textContent = `Folder: ${payload.root}`;
+  const live = status && status.source_mode === "live";
+  const items = (payload.records || []).map((record) => {
+    const runText = ["off", "on"].map((run) => {
+      const info = record.runs[run];
+      return `${run.toUpperCase()} ${info && info.has_data ? `✓ ${secText(info.duration_ms)}` : "—"}`;
+    }).join(" · ");
+    const date = (record.created_utc || "").replace("T", " ").slice(0, 16);
+    const button = (run) => `<button type="button" class="${run}" data-load="${record.id}" data-run="${run}"
+      ${record.runs[run] && record.runs[run].has_data ? "" : "disabled"}>${run.toUpperCase()}</button>`;
+    const resume = live && !record.complete
+      ? `<button type="button" data-resume="${record.id}">continue</button>` : "";
+    return `<div class="recItem${record.origin === "live" ? "" : " mock"}">
+      <span class="nm">${record.name}</span>
+      <span class="acts">${resume}${button("off")}${button("on")}</span>
+      <span class="meta">${date} UTC · ${runText}</span></div>`;
   });
+  el("recordList").innerHTML = items.join("")
+    || `<p class="hint">No records yet. Make one with “Create new record” in Live mode.</p>`;
+}
 
-  el("stopTrial").addEventListener("click", async () => {
-    try {
-      const summary = await post("/api/trial/stop", {});
-      el("actionResult").textContent =
-        `${summary.trial_id}: ${summary.sample_count} samples, `
-        + `${summary.duration_ms === null ? "unknown" : Math.round(summary.duration_ms)} ms`
-        + (summary.complete ? "" : ` · INCOMPLETE: ${summary.failures.join("; ")}`);
-      await refreshTrials();
-    } catch (error) { el("actionResult").textContent = `error: ${error.message}`; }
+function renderRecSection(loaded) {
+  const section = el("recSection");
+  section.classList.toggle("hidden", !loaded);
+  if (!loaded) { recCompare = null; recCompareKey = null; return; }
+  const key = loaded.id;
+  if (recCompareKey === key) return;
+  recCompareKey = key;
+  recCompare = null;
+  el("recHeadline").innerHTML = `<div class="bigRow"><div class="big na idle">loading…</div></div>`;
+  fetch(`/api/record/compare?id=${encodeURIComponent(key)}`)
+    .then((response) => response.json())
+    .then((data) => { if (recCompareKey === key) { recCompare = data; drawRecSection(); } })
+    .catch(() => { el("recHeadline").textContent = "could not read the record"; });
+}
+
+function drawRecSection() {
+  const data = recCompare;
+  if (!data) return;
+  const record = data.record || {};
+  const runs = record.runs || {};
+  const isLive = ["off", "on"].every((run) => runs[run] && runs[run].origin === "live");
+  el("recOrigin").textContent = isLive ? "LIVE MEASUREMENT" : "MOCK EXAMPLE";
+  el("recOrigin").className = `chip chip-origin${isLive ? " live" : ""}`;
+  el("recSub").textContent = `${record.name || record.id} · two recorded runs`;
+
+  if (!data.available) {
+    el("recHeadline").innerHTML = `<div class="bigRow"><div class="big na">${data.reason}</div></div>
+      <div class="what">record the missing run to compare</div>`;
+    el("recTable").innerHTML = "";
+    el("recWarnings").innerHTML = "";
+    el("recLegend").innerHTML = "";
+    el("recCaveat").textContent = "";
+    prepCanvas(el("recChart"), 200);
+    return;
+  }
+  const reduction = (floor) => (floor && floor.change_pct !== null ? -floor.change_pct : null);
+  const roof = data.floors.find((f) => f.channel === "FLOOR_3");
+  const roofRed = reduction(roof);
+  const big = roofRed === null ? `<div class="big na">no roof data</div>`
+    : `<div class="big${roofRed < 0 ? " worse" : ""}">${pctText(roofRed)}</div>`;
+  const label = roofRed !== null && roofRed < 0 ? "roof vibration<br>increase" : "roof vibration<br>reduction";
+  el("recHeadline").innerHTML = `<div class="bigRow">${big}<div class="bigLabel">${label}</div></div>
+    <div class="what">roof motion, RMS over each whole run, ON vs OFF</div>
+    <div class="run">base input RMS: OFF <b>${mmText(data.base.off.rms)}</b> · ON <b>${mmText(data.base.on.rms)}</b> mm</div>`;
+
+  const rows = [...data.floors].reverse().map((floor) => {
+    const name = floor.channel === "FLOOR_3" ? "roof" : PRETTY[floor.channel];
+    return `<tr class="${floor.channel === "FLOOR_3" ? "roof" : ""}"><td>${name}</td>
+      <td class="off">${mmText(floor.off.rms)}</td><td class="on">${mmText(floor.on.rms)}</td>
+      <td class="now">${pctText(reduction(floor))}</td>
+      <td>${mmText(floor.off.peak)} → ${mmText(floor.on.peak)}</td></tr>`;
+  }).join("");
+  el("recTable").innerHTML = `<table class="cmp"><thead><tr><th></th><th class="off">OFF RMS</th>
+    <th class="on">ON RMS</th><th>change</th><th>peak OFF → ON</th></tr></thead><tbody>${rows}
+    <tr><td>base input</td><td>${mmText(data.base.off.rms)}</td><td>${mmText(data.base.on.rms)}</td>
+    <td>—</td><td>${mmText(data.base.off.peak)} → ${mmText(data.base.on.peak)}</td></tr></tbody></table>
+    <div class="hint">All values in mm, after removing each channel's mean. ${windowText(data.window)}</div>
+    <div class="hint">Input: OFF ${(record.input_text || {}).off || "unknown"} · ON ${(record.input_text || {}).on || "unknown"}</div>`;
+
+  const warnings = data.warnings || [];
+  el("recWarnings").innerHTML = warnings.length
+    ? warnings.map((w) => `<li>${w}</li>`).join("")
+    : `<li class="ok">same base input within 25 %, both runs complete and labelled as reported</li>`;
+  el("recLegend").innerHTML = `<span><i style="background:${palette.off}"></i>roof, OFF run</span>
+    <span><i style="background:${palette.on}"></i>roof, ON run</span>
+    <span><i style="background:${palette.muted}"></i>base input, OFF run (dashed) / ON run (dotted)</span>`;
+  el("recCaveat").textContent = "OFF and ON are two separate runs. Shaking by hand or by a table "
+    + "never repeats exactly, so the base input of both runs is shown next to the result: "
+    + "the reduction can only be credited to the stabilizer when the inputs match.";
+  drawRecChart();
+}
+
+// Both runs are compared (and played) over the same stretch of shaking: each
+// starts at its own shaking onset, and the longer one is cut at the end.
+function windowText(w) {
+  if (!w) return "";
+  const part = (run) => {
+    const x = w[run];
+    const cut = x.recorded_ms - x.end_ms;
+    return `${run.toUpperCase()} from ${secText(x.start_ms)}`
+      + (cut > 300 ? `, last ${secText(cut)} cut` : "");
+  };
+  return `Compared over ${secText(w.length_ms)} of shaking in both runs (${part("off")}; ${part("on")}).`;
+}
+
+function drawRecChart() {
+  if (!recCompare || !recCompare.series) return;
+  const { ctx, width, height } = prepCanvas(el("recChart"), 200);
+  const pad = { l: 46, r: 12, t: 10, b: 20 };
+  const plotW = width - pad.l - pad.r, plotH = height - pad.t - pad.b;
+  const lines = [
+    [recCompare.series.off.BASE, palette.muted, 1, [4, 4]],
+    [recCompare.series.on.BASE, palette.muted, 1, [1, 3]],
+    [recCompare.series.off.FLOOR_3, palette.off, 1.6],
+    [recCompare.series.on.FLOOR_3, palette.on, 2],
+  ];
+  let tMax = 1, vMax = 1;
+  for (const [points] of lines) for (const [t, v] of points || []) {
+    tMax = Math.max(tMax, t); if (v !== null) vMax = Math.max(vMax, Math.abs(v));
+  }
+  vMax *= 1.1;
+  const xOf = (t) => pad.l + (t / tMax) * plotW;
+  const yOf = (v) => pad.t + plotH / 2 - (v / vMax) * (plotH / 2);
+  ctx.strokeStyle = palette.grid; ctx.lineWidth = 1;
+  ctx.fillStyle = palette.muted; ctx.textAlign = "right";
+  for (const v of [-vMax / 1.1, 0, vMax / 1.1]) {
+    ctx.beginPath(); ctx.moveTo(pad.l, yOf(v)); ctx.lineTo(width - pad.r, yOf(v)); ctx.stroke();
+    ctx.fillText(axisNumber(v), pad.l - 6, yOf(v) + 3.5);
+  }
+  ctx.textAlign = "left";
+  ctx.fillText("mm · time since the shaking started in each run", pad.l, height - 5);
+  ctx.textAlign = "right";
+  ctx.fillText(`${(tMax / 1000).toFixed(1)} s`, width - pad.r, height - 5);
+  for (const [points, color, w, dash] of lines) {
+    if (!points || !points.length) continue;
+    strokeSeries(ctx, xOf, yOf, points.map((p) => p[0]), points.map((p) => p[1]), 0, color, w, dash);
+  }
+}
+
+function wireRecords() {
+  el("createRecordBtn").addEventListener("click", () => togglePop("createPanel"));
+  el("loadRecordBtn").addEventListener("click", () => togglePop("loadPanel"));
+  for (const button of document.querySelectorAll(".popClose")) {
+    button.addEventListener("click", () => closePops(null));
+  }
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".recActions")) closePops(null);
   });
-
-  el("runCompare").addEventListener("click", async () => {
-    try {
-      const payload = await post("/api/compare", {
-        off_trial: el("offTrial").value, on_trial: el("onTrial").value,
-        channel: el("cmpChannel").value, metric: el("cmpMetric").value,
-      });
-      const cmp = payload.comparison;
-      const headline = cmp.available
-        ? `${cmp.channel} ${cmp.metric}: OFF ${fmt(cmp.off_value, 3)} → ON ${fmt(cmp.on_value, 3)} ${cmp.unit}`
-          + ` = ${cmp.reduction_pct >= 0 ? "reduction" : "increase"} of ${Math.abs(cmp.reduction_pct).toFixed(1)}%`
-        : `comparison unavailable: ${cmp.reason}`;
-      const context = payload.base_context;
-      const base = `measured base input — OFF peak ${fmt(context.off.base_peak_abs, 3)} mm, `
-        + `ON peak ${fmt(context.on.base_peak_abs, 3)} mm`;
-      const warnings = cmp.warnings.length
-        ? `<ul>${cmp.warnings.map((w) => `<li>${w}</li>`).join("")}</ul>`
-        : "<ul><li>no comparability warning raised</li></ul>";
-      el("compareResult").innerHTML = `${headline}\n${base}${warnings}`;
-    } catch (error) { el("compareResult").textContent = `error: ${error.message}`; }
+  el("createRecord").addEventListener("click", async () => {
+    const result = await recordAction("/api/record/create", { name: el("recordName").value.trim() || null },
+      "createError");
+    if (result) el("recordName").value = "";
   });
-
-  el("refreshTrials").addEventListener("click", refreshTrials);
-
-  el("runExport").addEventListener("click", async () => {
-    try {
-      const result = await post("/api/export", { trial_directory: el("exportTrial").value });
-      el("actionResult").textContent =
-        `exported ${result.record_count} records → ${result.csv}`;
-    } catch (error) { el("actionResult").textContent = `error: ${error.message}`; }
+  el("recordName").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") el("createRecord").click();
+  });
+  for (const button of document.querySelectorAll(".runBtn")) {
+    button.addEventListener("click", async () => {
+      const run = button.dataset.run;
+      if (recState && recState.recording_run === run) await recordAction("/api/record/run/stop", {}, "createError");
+      else await recordAction("/api/record/run/start", { run }, "createError");
+    });
+  }
+  el("closeRecord").addEventListener("click", async () => {
+    await recordAction("/api/record/close", {}, "createError");
+    closePops(null);
+  });
+  el("loadActive").addEventListener("click", async () => {
+    const id = recState && recState.active && recState.active.id;
+    if (!id) return;
+    await recordAction("/api/record/close", {}, "createError");
+    if (await recordAction("/api/record/load", { id, run: "off" }, "createError")) closePops(null);
+  });
+  el("recordList").addEventListener("click", async (event) => {
+    const load = event.target.closest("[data-load]");
+    const resume = event.target.closest("[data-resume]");
+    if (load) {
+      if (await recordAction("/api/record/load", { id: load.dataset.load, run: load.dataset.run }, "loadError")) {
+        closePops(null);
+      }
+    } else if (resume) {
+      if (await recordAction("/api/record/open", { id: resume.dataset.resume }, "loadError")) {
+        togglePop("createPanel");
+      }
+    }
+  });
+  for (const [id, run] of [["playOff", "off"], ["playOn", "on"]]) {
+    el(id).addEventListener("click", (event) => {
+      event.currentTarget.blur();
+      const loaded = recState && recState.loaded;
+      if (loaded && loaded.run !== run) recordAction("/api/record/load", { id: loaded.id, run });
+    });
+  }
+  el("unloadRecord").addEventListener("click", (event) => {
+    event.currentTarget.blur();
+    recordAction("/api/record/unload", {});
   });
 }
 
 initTheme();
 if (readPrefs().focus) setFocus(true);
 wire();
+wireRecords();
 wireLegendToggles();
 connect();
 refreshMetrics();
-refreshTrials();
 renderAbLegends();
 setTimeout(fitTwin, 600);      // once the legends below the charts have content
 setInterval(refreshMetrics, 2000);

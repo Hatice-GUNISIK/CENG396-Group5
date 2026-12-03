@@ -25,6 +25,7 @@ from .ab import ab_comparison
 from .compare import compare_trials
 from .pipeline import Pipeline
 from .recorder import RecorderError, export_trial
+from .records import RecordError
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 STATIC = {
@@ -148,6 +149,17 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/ab":
             self._ab()
             return
+        if route == "/api/records":
+            self._send_json({"records": self.pipeline.records.list(),
+                             "root": str(self.pipeline.records.root)})
+            return
+        if route == "/api/record/compare":
+            record_id = (query.get("id") or [""])[0]
+            try:
+                self._send_json(self.pipeline.records.compare(record_id))
+            except RecordError as exc:
+                self._send_json({"error": str(exc)}, status=404)
+            return
         if route == "/api/stream":
             self._stream()
             return
@@ -161,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, status=400)
             return
         try:
+            if route.startswith("/api/record/"):
+                self._record_action(route, body)
+                return
             if route == "/api/trial/start":
                 self._send_json(self.pipeline.start_trial(
                     trial_id=body.get("trial_id"), note=body.get("note")))
@@ -250,6 +265,32 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, status=400)
             return
         self._send_json({"error": f"unknown route {route}"}, status=404)
+
+    def _record_action(self, route, body):
+        pipeline = self.pipeline
+        try:
+            if route == "/api/record/create":
+                result = pipeline.create_record(name=body.get("name") or None)
+            elif route == "/api/record/open":
+                result = pipeline.open_record(str(body.get("id") or ""))
+            elif route == "/api/record/run/start":
+                result = pipeline.start_run(str(body.get("run") or ""))
+            elif route == "/api/record/run/stop":
+                result = pipeline.stop_run()
+            elif route == "/api/record/close":
+                pipeline.close_record()
+                result = pipeline.records_state()
+            elif route == "/api/record/load":
+                result = pipeline.load_record(str(body.get("id") or ""), str(body.get("run") or "off"))
+            elif route == "/api/record/unload":
+                result = pipeline.unload_record()
+            else:
+                self._send_json({"error": f"unknown route {route}"}, status=404)
+                return
+        except (RecordError, RecorderError) as exc:
+            self._send_json({"error": str(exc)}, status=409)
+            return
+        self._send_json(result)
 
     def _compare(self, body):
         root = self.pipeline.config.trial_root_path()

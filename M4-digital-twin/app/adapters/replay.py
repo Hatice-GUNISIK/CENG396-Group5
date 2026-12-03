@@ -26,7 +26,8 @@ class JsonlReplayAdapter(SourceAdapter):
     label = "REPLAY"
 
     def __init__(self, clocks, path, speed=1.0, paced=True,
-                 recorded_origin="synthetic", source_override=None, playback=None):
+                 recorded_origin="synthetic", source_override=None, playback=None,
+                 start_ms=None, end_ms=None):
         self.clocks = clocks
         self.path = Path(path)
         self.source_id = f"replay:{self.path.name}"
@@ -40,6 +41,10 @@ class JsonlReplayAdapter(SourceAdapter):
         self._cv = CvRecordAdapter(clocks, source_override=source_override,
                                    origin="replay", recorded_origin=recorded_origin)
         self.playback = playback
+        # Optional stretch to play, in ms from the file's first record. A
+        # record's OFF and ON runs are both cut to the same stretch of shaking.
+        self.start_ms = float(start_ms) if start_ms is not None else None
+        self.end_ms = float(end_ms) if end_ms is not None else None
         self._stop = False
         self.rejected_lines: List[str] = []
 
@@ -99,8 +104,13 @@ class JsonlReplayAdapter(SourceAdapter):
                     continue
                 if origin_ms is None:
                     origin_ms = raw_record.source_t_ms
+                elapsed = raw_record.source_t_ms - origin_ms
+                if self.start_ms is not None and elapsed < self.start_ms:
+                    continue
+                if self.end_ms is not None and elapsed > self.end_ms:
+                    return
                 if self.paced:
-                    due = (raw_record.source_t_ms - origin_ms) / (1000.0 * self.speed)
+                    due = (elapsed - (self.start_ms or 0.0)) / (1000.0 * self.speed)
                     if not playback.wait_until(due, lambda: self._stop):
                         return
                 yield raw_record

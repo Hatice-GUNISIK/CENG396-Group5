@@ -2,9 +2,9 @@
 
 **Result: PASS** - 56 of 56 checks passed across 18 scenarios, plus the OFF/ON comparison pair.
 
-- Generated: 2026-12-01 07:59:45 UTC
+- Generated: 2026-12-03 07:52:07 UTC
 - Version: 0.5.0
-- Python 3.13.18 on Linux 6.18.44-fc-v1045 (x86_64)
+- Python 3.13.18 on Linux 6.18.44-fc-v1157 (x86_64)
 - Acceptance policy: max analysis gap 250 ms, minimum coverage 0.60, stale after 750 ms
 
 ## What this report does and does not establish

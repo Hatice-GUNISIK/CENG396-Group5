@@ -39,13 +39,16 @@ def slugify(text: str) -> str:
 
 class TrialRecorder:
     def __init__(self, root, trial_id, origin, control_mode="UNKNOWN",
-                 metadata=None, recorded_origin=None):
+                 metadata=None, recorded_origin=None, directory=None):
         self.root = Path(root).expanduser()
         self.trial_id = slugify(trial_id)
         self.origin = origin
         self.recorded_origin = recorded_origin
         self.control_mode = (control_mode or "UNKNOWN").upper()
-        self.directory = self.root / f"trial_{self.trial_id}"
+        # A record run names its own folder (records/<id>/off); a plain trial
+        # gets trial_<id> under the trial root.
+        self.directory = (Path(directory).expanduser() if directory is not None
+                          else self.root / f"trial_{self.trial_id}")
         self.started_wall = datetime.now(timezone.utc)
         self.started_monotonic = time.monotonic()
         self.complete = True

@@ -89,9 +89,28 @@ Verinin yüzde 60'ından azı varsa RMS hesaplanmaz, "—" görünür.
 - **Inject a fault kartı:** arıza açılır, kutu işaretli kaldığı sürece devam eder.
   Altı arıza var: çatı markerının kaybı, kamera referansının kaybı, IMU verisinin
   kesilmesi, IMU'nun doyması, tekrar eden kareler, IMU saatinin eşlenmemesi.
-- **Trial kartı:** kaydı başlatır ve durdurur. Kayıtlar `~/strata-trials/` altına
-  yazılır.
-- **Compare & export:** iki kaydı karşılaştırır, CSV ve HTML rapor üretir.
+
+## Kayıtlar (gerçek veriyle OFF ve ON)
+
+Bir kayıt, aynı sarsıntıyla yapılmış iki koşudan oluşur: biri stabilizatör kapalı (OFF),
+biri açık (ON). Kayıtlar `records/` klasöründe, her biri kendi klasöründe durur
+(`record_001/off`, `record_001/on`).
+
+- **Create new record** (sağ üst, sadece Live modunda): isim ver ya da boş bırak,
+  `record_001`, `record_002` diye gider. OFF koşusunda **● Record**'a bas, sars,
+  **■ Stop**'a bas. Stabilizatörü Modül 1'den aç, ON koşusu için aynısını yap. Kötü
+  giden koşu yeniden çekilebilir; eskisi silinmez, `_discarded/` içine taşınır.
+- OFF/ON sadece bir etikettir. Bu panel motoru açıp kapatmaz. Modül 1 etiketten farklı
+  bir durum bildirirse karşılaştırmada uyarı çıkar.
+- **Load record** (her modda): kayıtları listeler. OFF ya da ON'u seçince o koşu
+  oynatılır. Üstteki şeritte kayıt görünür; OFF ile ON arasında oradan geçilir, ✕ ile
+  kapatılır.
+- Kayıt yüklüyken "Stabilizer OFF vs ON" bölümü ölçülmüş iki koşuyu gösterir: kat başına
+  RMS, azalma yüzdesi ve iki koşunun base girdisi. Sarsıntı aynı değilse (base girdisi
+  %25'ten fazla farklıysa) uyarı çıkar.
+- `records/example_mock` mock simülasyondan üretildi; diğer modüller bağlanmadan önce
+  ekran gösterilebilsin diye var. Her yerde mock olarak işaretli. Yeniden üretmek için:
+  `python3 tools/make_example_record.py`.
 
 ## Komut satırı örnekleri
 
@@ -99,7 +118,7 @@ Verinin yüzde 60'ından azı varsa RMS hesaplanmaz, "—" görünür.
 python3 -m app --waveform square --frequency 0.4
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
 python3 -m app --control off --amplitude 14
-python3 -m app --trial-root ~/Desktop/kayitlar
+python3 -m app --records-root ~/Desktop/kayitlar
 python3 -m app --autostart          # Space beklemeden hemen başlat
 ```
 
@@ -108,7 +127,7 @@ step, impulse, noise.
 
 ## Testler
 
-Birim testleri (134 test):
+Birim testleri (156 test):
 
 ```sh
 python3 -m unittest discover -s tests -t .
@@ -134,6 +153,7 @@ app/adapters/   veri kaynakları: simülasyon, replay, canlı bağlantı, M3 oku
 app/web/        tarayıcı arayüzü
 contracts/      veri formatları ve M2'ye gönderilen talimat
 examples/       örnek kayıt dosyaları
+records/        OFF/ON kayıtları (git'te sadece mock örnek paylaşılır)
 tests/          birim testleri
 tools/          test paketi, örnek dosya üretici, eski replay aracı
 verification/   son test raporu

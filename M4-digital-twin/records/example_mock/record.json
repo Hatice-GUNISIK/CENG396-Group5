@@ -1,0 +1,27 @@
+{
+  "type": "record",
+  "schema_version": 1,
+  "id": "example_mock",
+  "name": "example_mock",
+  "created_utc": "2026-12-02T10:45:55+00:00",
+  "origin": "simulated",
+  "note": "Mock simulation, not a measurement. Same input in both runs.",
+  "runs": {
+    "off": null,
+    "on": null
+  },
+  "inputs": {
+    "off": {
+      "source": "mock",
+      "waveform": "sine",
+      "amplitude_mm": 10.0,
+      "frequency_hz": 0.7
+    },
+    "on": {
+      "source": "mock",
+      "waveform": "sine",
+      "amplitude_mm": 10.0,
+      "frequency_hz": 0.7
+    }
+  }
+}

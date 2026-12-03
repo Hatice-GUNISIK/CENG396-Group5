@@ -1,0 +1,34 @@
+{
+  "type": "trial_metadata",
+  "schema_version": 1,
+  "trial_id": "example_mock-off",
+  "origin": "simulated",
+  "recorded_origin": null,
+  "control_mode": "OFF",
+  "started_utc": "2026-12-02T10:45:55.278092+00:00",
+  "module": "Digital Twin and Analytics",
+  "note": "",
+  "source_mode": "simulated",
+  "replay_path": null,
+  "clock_maps": [
+    {
+      "id": "sim_identity",
+      "sources": [
+        "cv_sim",
+        "imu_sim",
+        "m1_sim"
+      ],
+      "scale": 1.0,
+      "offset_ms": 0.0,
+      "method": "generator-controlled common synthetic time",
+      "uncertainty_ms": 0.0
+    }
+  ],
+  "acceptance": {
+    "max_analysis_gap_ms": 250.0,
+    "min_coverage": 0.6,
+    "stale_after_ms": 750.0
+  },
+  "record": "example_mock",
+  "run_label": "OFF"
+}

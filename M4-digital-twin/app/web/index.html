@@ -19,10 +19,58 @@
     <span class="chip chip-origin" id="chipOrigin">—</span>
     <span class="chip notMock" id="chipControl">control —</span>
     <span class="chip notMock" id="chipStreams">—</span>
-    <span class="chip notMock" id="chipTrial">no trial</span>
+    <span class="chip rec hidden" id="chipRec"></span>
+    <span class="chip loadedChip hidden" id="chipLoaded">
+      <span id="loadedName"></span>
+      <span class="seg" role="group" aria-label="Which run to play">
+        <button type="button" id="playOff" class="segBtn">OFF</button>
+        <button type="button" id="playOn" class="segBtn">ON</button>
+      </span>
+      <button type="button" id="unloadRecord" class="x" title="Close the record">✕</button>
+    </span>
   </div>
 
   <div class="topActions">
+    <div class="recActions">
+      <button id="createRecordBtn" type="button" class="hbtn liveOnly">Create new record</button>
+      <button id="loadRecordBtn" type="button" class="hbtn">Load record</button>
+
+      <div class="pop hidden" id="createPanel" role="dialog" aria-label="Create new record">
+        <div id="createStart">
+          <h3>New record</h3>
+          <p class="hint">One record holds two runs with the same shaking: stabilizer OFF, then ON.</p>
+          <input id="recordName" type="text" placeholder="name (empty: record_001, record_002 …)" autocomplete="off">
+          <div class="popRow"><button id="createRecord" type="button" class="primary">Create</button>
+            <button type="button" class="popClose">Cancel</button></div>
+        </div>
+        <div id="createRuns" class="hidden">
+          <h3 id="activeName">record</h3>
+          <div class="runRow" data-run="off">
+            <span class="tag off">OFF RUN</span><span class="runState" id="stateOff">not recorded</span>
+            <button type="button" class="runBtn" data-run="off">● Record</button>
+          </div>
+          <div class="runRow" data-run="on">
+            <span class="tag on">ON RUN</span><span class="runState" id="stateOn">not recorded</span>
+            <button type="button" class="runBtn" data-run="on">● Record</button>
+          </div>
+          <p class="hint">Before each run set the stabilizer on Module 1 to match, and shake the
+            same way. This dashboard only labels the run; it does not switch the motor.
+            Recording a run again keeps the old take in <code>_discarded/</code>.</p>
+          <div class="popRow"><button id="loadActive" type="button" class="primary" disabled>Load this record</button>
+            <button id="closeRecord" type="button">Close record</button></div>
+        </div>
+        <p class="hint error" id="createError"></p>
+      </div>
+
+      <div class="pop wide hidden" id="loadPanel" role="dialog" aria-label="Load record">
+        <h3>Load record</h3>
+        <p class="hint" id="recordsRoot"></p>
+        <div id="recordList" class="recordList"></div>
+        <p class="hint error" id="loadError"></p>
+        <div class="popRow"><button type="button" class="popClose">Close</button></div>
+      </div>
+    </div>
+    <span class="topGap" aria-hidden="true"></span>
     <button id="pauseToggle" type="button" class="icon play" title="Duraklat (Space)"
             aria-label="Duraklat veya devam et">❚❚</button>
     <button id="resetRun" type="button" class="icon notLive" title="Başa sar, t = 0 (R)"
@@ -74,6 +122,21 @@
       </div>
     </section>
 
+
+    <section class="ab hidden" id="recSection">
+      <div class="abHead">
+        <h2><span class="ttl">Stabilizer OFF vs ON</span> <span class="unit" id="recSub">measured, two recorded runs</span></h2>
+        <span class="chip chip-origin" id="recOrigin">—</span>
+      </div>
+      <div class="recGrid">
+        <div class="headline" id="recHeadline"></div>
+        <div id="recTable"></div>
+      </div>
+      <ul class="recWarnings" id="recWarnings"></ul>
+      <canvas id="recChart"></canvas>
+      <div class="legend" id="recLegend"></div>
+      <p class="hint" id="recCaveat"></p>
+    </section>
 
     <section class="ab" id="abSection">
       <div class="abHead">
@@ -193,6 +256,8 @@
       <label class="field replayOnly"><span>Replay file</span>
         <input id="replayPath" type="text" placeholder="examples/cv_mock.jsonl" autocomplete="off">
       </label>
+      <p class="hint recOnly">A record is playing. Close it with ✕ at the top, or choose
+        another source here.</p>
       <button id="applySource" type="button" class="wide">Apply</button>
       <p class="hint" id="actionResult"></p>
       <p class="hint error" id="sourceError"></p>
@@ -202,39 +267,6 @@
         or safety command.</p>
     </section>
 
-    <section class="card notMock">
-      <h2>Trial</h2>
-      <input id="trialName" type="text" placeholder="trial name (optional)" autocomplete="off">
-      <div class="pair">
-        <button id="startTrial" type="button" class="primary">Start recording</button>
-        <button id="stopTrial" type="button" disabled>Stop</button>
-      </div>
-    </section>
-
-    <details class="card collapsible notMock">
-      <summary><h2>Compare &amp; export</h2></summary>
-      <div class="pair">
-        <label class="field"><span>OFF trial</span><select id="offTrial"></select></label>
-        <label class="field"><span>ON trial</span><select id="onTrial"></select></label>
-      </div>
-      <div class="pair">
-        <label class="field"><span>Channel</span>
-          <input id="cmpChannel" type="text" value="FLOOR_3" autocomplete="off"></label>
-        <label class="field"><span>Metric</span>
-          <select id="cmpMetric">
-            <option value="peak_abs">peak |x|</option><option value="rms">RMS</option>
-          </select></label>
-      </div>
-      <div class="pair">
-        <button id="runCompare" type="button">Compare</button>
-        <button id="refreshTrials" type="button">Refresh</button>
-      </div>
-      <div class="result" id="compareResult"></div>
-      <div class="pair">
-        <label class="field"><span>Export</span><select id="exportTrial"></select></label>
-        <button id="runExport" type="button">CSV + report</button>
-      </div>
-    </details>
   </aside>
 </div>
 

@@ -1,0 +1,356 @@
+{
+  "type": "trial_summary",
+  "schema_version": 1,
+  "trial_id": "example_mock-off",
+  "origin": "simulated",
+  "recorded_origin": null,
+  "control_mode": "OFF",
+  "started_utc": "2026-12-02T10:45:55.278092+00:00",
+  "duration_ms": 11990.0,
+  "first_t_ms": 160.0,
+  "last_t_ms": 12150.0,
+  "sample_count": 8200,
+  "event_count": 2,
+  "raw_record_count": 2200,
+  "complete": true,
+  "failures": [],
+  "segment_boundaries_ms": [],
+  "metrics": [
+    {
+      "channel": "base_accel_x",
+      "unit": "m/s2",
+      "peak_abs": 0.193443,
+      "rms": 0.136744717443877,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12150.0,
+      "requested_duration_ms": 12150.0,
+      "valid_count": 1216,
+      "invalid_count": 0,
+      "pair_count": 1215,
+      "max_gap_observed_ms": 10.0,
+      "interval_ms": [
+        0.0,
+        12150.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "imu_sim",
+      "quantity": "acceleration",
+      "reference_frame": "configured_sensor_x"
+    },
+    {
+      "channel": "stage_accel_x",
+      "unit": "m/s2",
+      "peak_abs": 0.193443,
+      "rms": 0.136744717443877,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12150.0,
+      "requested_duration_ms": 12150.0,
+      "valid_count": 1216,
+      "invalid_count": 0,
+      "pair_count": 1215,
+      "max_gap_observed_ms": 10.0,
+      "interval_ms": [
+        0.0,
+        12150.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "imu_sim",
+      "quantity": "acceleration",
+      "reference_frame": "configured_sensor_x"
+    },
+    {
+      "channel": "floor1_accel_x",
+      "unit": "m/s2",
+      "peak_abs": 0.197111,
+      "rms": 0.13933896437013876,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12150.0,
+      "requested_duration_ms": 12150.0,
+      "valid_count": 1216,
+      "invalid_count": 0,
+      "pair_count": 1215,
+      "max_gap_observed_ms": 10.0,
+      "interval_ms": [
+        0.0,
+        12150.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "imu_sim",
+      "quantity": "acceleration",
+      "reference_frame": "configured_sensor_x"
+    },
+    {
+      "channel": "floor2_accel_x",
+      "unit": "m/s2",
+      "peak_abs": 0.21538,
+      "rms": 0.15225813651617381,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12150.0,
+      "requested_duration_ms": 12150.0,
+      "valid_count": 1216,
+      "invalid_count": 0,
+      "pair_count": 1215,
+      "max_gap_observed_ms": 10.0,
+      "interval_ms": [
+        0.0,
+        12150.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "imu_sim",
+      "quantity": "acceleration",
+      "reference_frame": "configured_sensor_x"
+    },
+    {
+      "channel": "roof_accel_x",
+      "unit": "m/s2",
+      "peak_abs": 0.264028,
+      "rms": 0.18661364362194363,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12160.0,
+      "requested_duration_ms": 12160.0,
+      "valid_count": 1217,
+      "invalid_count": 0,
+      "pair_count": 1216,
+      "max_gap_observed_ms": 10.0,
+      "interval_ms": [
+        0.0,
+        12160.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "imu_sim",
+      "quantity": "acceleration",
+      "reference_frame": "configured_sensor_x"
+    },
+    {
+      "channel": "stage_relative_x",
+      "unit": "mm",
+      "peak_abs": 0.0,
+      "rms": 0.0,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12160.0,
+      "requested_duration_ms": 12160.0,
+      "valid_count": 609,
+      "invalid_count": 0,
+      "pair_count": 608,
+      "max_gap_observed_ms": 20.0,
+      "interval_ms": [
+        0.0,
+        12160.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "m1_sim",
+      "quantity": "displacement",
+      "reference_frame": "base_relative"
+    },
+    {
+      "channel": "BASE",
+      "unit": "mm",
+      "peak_abs": 10.0,
+      "rms": 7.069002470907152,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12150.0,
+      "requested_duration_ms": 12150.0,
+      "valid_count": 406,
+      "invalid_count": 0,
+      "pair_count": 405,
+      "max_gap_observed_ms": 30.0,
+      "interval_ms": [
+        0.0,
+        12150.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "cv_sim",
+      "quantity": "displacement",
+      "reference_frame": "fixed_support_trial_zero"
+    },
+    {
+      "channel": "FLOOR_1",
+      "unit": "mm",
+      "peak_abs": 10.1896,
+      "rms": 7.203112394521626,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12150.0,
+      "requested_duration_ms": 12150.0,
+      "valid_count": 406,
+      "invalid_count": 0,
+      "pair_count": 405,
+      "max_gap_observed_ms": 30.0,
+      "interval_ms": [
+        0.0,
+        12150.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "cv_sim",
+      "quantity": "displacement",
+      "reference_frame": "fixed_support_trial_zero"
+    },
+    {
+      "channel": "FLOOR_2",
+      "unit": "mm",
+      "peak_abs": 11.134,
+      "rms": 7.870966979571579,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12150.0,
+      "requested_duration_ms": 12150.0,
+      "valid_count": 406,
+      "invalid_count": 0,
+      "pair_count": 405,
+      "max_gap_observed_ms": 30.0,
+      "interval_ms": [
+        0.0,
+        12150.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "cv_sim",
+      "quantity": "displacement",
+      "reference_frame": "fixed_support_trial_zero"
+    },
+    {
+      "channel": "FLOOR_3",
+      "unit": "mm",
+      "peak_abs": 13.6488,
+      "rms": 9.649372815454354,
+      "coverage": 1.0,
+      "eligible_duration_ms": 12150.0,
+      "requested_duration_ms": 12150.0,
+      "valid_count": 406,
+      "invalid_count": 0,
+      "pair_count": 405,
+      "max_gap_observed_ms": 30.0,
+      "interval_ms": [
+        0.0,
+        12150.0
+      ],
+      "rms_available": true,
+      "unavailable_reason": null,
+      "policy": {
+        "max_analysis_gap_ms": 250.0,
+        "min_coverage": 0.6,
+        "rms": "time-weighted trapezoidal on squared samples, no mean removal",
+        "ordering": "accepted samples sorted by display time for offline recomputation",
+        "boundaries_ms": []
+      },
+      "source": "cv_sim",
+      "quantity": "displacement",
+      "reference_frame": "fixed_support_trial_zero"
+    }
+  ],
+  "stream_health": [
+    {
+      "source": "imu_sim",
+      "state": "live",
+      "age_ms": 5.22841900001913,
+      "accepted": 6085,
+      "rejected": 0,
+      "duplicates": 0,
+      "invalid_measurements": 0,
+      "dropped_display_items": 0,
+      "synchronized": true,
+      "module_status": "unknown",
+      "last_reason": "ok",
+      "clock_map": true
+    },
+    {
+      "source": "m1_sim",
+      "state": "live",
+      "age_ms": 5.1890410000214615,
+      "accepted": 609,
+      "rejected": 0,
+      "duplicates": 0,
+      "invalid_measurements": 0,
+      "dropped_display_items": 0,
+      "synchronized": true,
+      "module_status": "unknown",
+      "last_reason": "ok",
+      "clock_map": true
+    },
+    {
+      "source": "cv_sim",
+      "state": "live",
+      "age_ms": 19.186111000009987,
+      "accepted": 1624,
+      "rejected": 0,
+      "duplicates": 0,
+      "invalid_measurements": 0,
+      "dropped_display_items": 0,
+      "synchronized": true,
+      "module_status": "unknown",
+      "last_reason": "ok",
+      "clock_map": true
+    }
+  ],
+  "caveat": "Metrics describe the recorded data only. A synthetic or replayed trial is not physical evidence.",
+  "stop_reason": "operator stop"
+}

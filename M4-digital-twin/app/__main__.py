@@ -27,6 +27,8 @@ def build_config(args) -> AppConfig:
         config.port = args.port
     if args.trial_root:
         config.trial_root = args.trial_root
+    if args.records_root:
+        config.records_root = args.records_root
     if args.replay:
         config.source_mode = "replay"
         config.replay_path = args.replay
@@ -60,6 +62,8 @@ def main(argv=None) -> int:
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--trial-root", default=None, help="where trial folders are written")
+    parser.add_argument("--records-root", default=None,
+                        help="where OFF/ON records are kept (default: records/ next to app/)")
     parser.add_argument("--replay", default=None, help="JSONL file to replay instead of the simulator")
     parser.add_argument("--live", action="store_true",
                         help="connect to the real producers instead of the mock simulation")
@@ -104,7 +108,7 @@ def main(argv=None) -> int:
     if config.source_mode == "simulated":
         print(f"  waveform    : {config.build_waveform().label}")
         print(f"  faults      : {config.build_faults().summary()}")
-    print(f"  trial root  : {config.trial_root_path()}")
+    print(f"  records     : {config.records_root_path()}")
     if config.start_paused and config.source_mode != "live":
         print("  waiting     : press Space (or the play button) in the dashboard to start")
     print("  press Ctrl+C to stop")

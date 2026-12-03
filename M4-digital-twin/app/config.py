@@ -47,7 +47,13 @@ class AppConfig:
     replay_path: Optional[str] = None
     replay_speed: float = 1.0
     replay_recorded_origin: str = "synthetic"
+    # Play only part of the replay file (ms from its first record); set when a
+    # record is loaded so OFF and ON cover the same stretch of shaking.
+    replay_start_ms: Optional[float] = None
+    replay_end_ms: Optional[float] = None
     trial_root: str = "~/strata-trials"
+    # OFF/ON record pairs. Empty means the records/ folder next to app/.
+    records_root: str = ""
     # Live producers: {"m3": {"host": "...", "port": 5003, "enabled": true}, ...}
     # Ports are placeholders until the group agrees them.
     live_producers: dict = field(default_factory=lambda: {
@@ -199,6 +205,11 @@ class AppConfig:
         return [ProducerSpec(key=k, host=v["host"], port=int(v["port"]),
                              enabled=bool(v.get("enabled", True)))
                 for k, v in sorted(self.live_producers.items(), key=lambda kv: kv[0], reverse=True)]
+
+    def records_root_path(self) -> Path:
+        if self.records_root:
+            return Path(self.records_root).expanduser()
+        return Path(__file__).resolve().parent.parent / "records"
 
     def trial_root_path(self) -> Path:
         return Path(self.trial_root).expanduser()
