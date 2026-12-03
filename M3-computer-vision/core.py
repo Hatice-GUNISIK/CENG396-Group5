@@ -1,0 +1,305 @@
+"""Measurement logic for Module 3. No windows or files here, so it can be unit tested.
+
+F-numbers refer to the functions in Strata_Module3_Documentation.pdf.
+"""
+import json
+import math
+
+import cv2
+import numpy as np
+
+
+class SetupError(Exception):
+    """A problem the user must fix before measurement can start."""
+
+
+def load_config(path):  # F01
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+        ids = list(cfg["references"].values()) + list(cfg["targets"].values())
+        dict_name = cfg["dictionary"]
+        ref_count = len(cfg["references"])
+        positive = [cfg[k] for k in (
+            "marker_size_mm", "zero_samples", "zero_max_frames", "zero_max_std_px",
+            "min_side_px", "loss_threshold_frames", "reference_max_rotation_deg",
+            "reference_max_stretch_percent", "warn_percent", "max_edge_change_percent")]
+        sign, low, high = cfg["x_sign"], cfg["sharpness_low"], cfg["sharpness_high"]
+        dist = cfg["reference_distance_mm"]
+        threshold = cfg["confidence_threshold"]
+    except (OSError, ValueError, KeyError, AttributeError) as e:
+        raise SetupError(f"Cannot use config {path}: {e!r}")
+    if ref_count != 2:
+        raise SetupError("Config needs exactly two reference markers.")
+    if len(set(ids)) != len(ids):
+        raise SetupError("Marker IDs in config must all be different.")
+    if not dict_name.startswith("DICT_") or not hasattr(cv2.aruco, dict_name):
+        raise SetupError(f"Unknown ArUco dictionary {dict_name}.")
+    if not all(_is_number(v) and v > 0 for v in positive):
+        raise SetupError("Sizes, counts and limits in config must be positive numbers.")
+    if sign not in (1, -1):
+        raise SetupError("x_sign must be 1 (+X points from reference 0 to reference 1) or -1.")
+    if not (_is_number(low) and _is_number(high) and low < high):
+        raise SetupError("sharpness_low must be smaller than sharpness_high.")
+    if not (_is_number(threshold) and 0 <= threshold <= 1):
+        raise SetupError("confidence_threshold must be between 0 and 1.")
+    if dist is not None and not (_is_number(dist) and dist > 0):
+        raise SetupError("reference_distance_mm must be a positive number or null.")
+    return cfg
+
+
+def _is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def make_detector(cfg):
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, cfg["dictionary"]))
+    return cv2.aruco.ArucoDetector(dictionary, params)
+
+
+def detect(gray, detector, cfg):  # F08 + F09
+    """Return {marker_id: {usable, reason, confidence, u, v, side, corners}} for EVERY expected ID.
+
+    A marker that is not seen is still listed, with usable=False and reason "missing".
+    """
+    expected = set(cfg["references"].values()) | set(cfg["targets"].values())
+    found = {}
+    corners_list, ids, _ = detector.detectMarkers(gray)
+    if ids is not None:
+        for c, i in zip(corners_list, ids.ravel()):
+            if int(i) in expected:
+                found.setdefault(int(i), []).append(c.reshape(4, 2).astype(float))
+
+    out = {}
+    for i in expected:
+        d = {"usable": False, "reason": "missing", "confidence": 0.0,
+             "u": None, "v": None, "side": None, "edges": None, "corners": None}
+        hits = found.get(i, [])
+        if len(hits) > 1:
+            d["reason"] = "ambiguous"
+        elif hits:
+            c = hits[0]
+            edges = np.linalg.norm(np.roll(c, -1, axis=0) - c, axis=1)
+            u, v = c.mean(axis=0)
+            q = _confidence(gray, c, edges, cfg)
+            d.update(u=float(u), v=float(v), side=float(edges.mean()), edges=edges, corners=c, confidence=q)
+            if edges.min() >= cfg["min_side_px"] and q >= cfg["confidence_threshold"]:
+                d.update(usable=True, reason="ok")
+            else:
+                d["reason"] = "low_quality"
+        out[i] = d
+    return out
+
+
+def _confidence(gray, c, edges, cfg):
+    """Heuristic 0..1 from sharpness and squareness. It is NOT a probability."""
+    h, w = gray.shape
+    x0, y0 = np.floor(c.min(axis=0)).astype(int)
+    x1, y1 = np.ceil(c.max(axis=0)).astype(int) + 1
+    if x0 < 0 or y0 < 0 or x1 > w or y1 > h:
+        return 0.0
+    sharp = cv2.Laplacian(gray[y0:y1, x0:x1], cv2.CV_64F).var()
+    low, high = cfg["sharpness_low"], cfg["sharpness_high"]
+    return float(min(np.clip((sharp - low) / (high - low), 0, 1), edges.min() / edges.max()))
+
+
+def reference_pair(det, cfg):
+    """Both reference detections in config order (first = REF_LEFT); None unless both usable."""
+    pair = [det[i] for i in cfg["references"].values()]
+    return pair if all(p["usable"] for p in pair) else None
+
+
+def reference_frame(pair):
+    """Midpoint, unit axis from the first reference to the second, and their distance in px.
+
+    The measurement axis (+X) points from REF_LEFT (ID 0) to REF_RIGHT (ID 1). With a level
+    side-on camera that is image-right, exactly as in the original design; with a turned or
+    top-down camera it follows the references instead of the image edges.
+    """
+    a = np.array([pair[0]["u"], pair[0]["v"]])
+    b = np.array([pair[1]["u"], pair[1]["v"]])
+    length = float(np.linalg.norm(b - a))
+    return (a + b) / 2, (b - a) / length, length
+
+
+def along_axis(d, pair, zero_length):
+    """Target position along the reference axis, in pixels at the zero-time scale.
+
+    Expressing the target in the references' own frame cancels camera shift, small in-plane
+    rotation of the camera or board, and small changes in camera distance.
+    """
+    mid, axis, length = reference_frame(pair)
+    return float(np.dot(np.array([d["u"], d["v"]]) - mid, axis)) * zero_length / length
+
+
+def scale_from_references(separations_px, distance_mm):  # F04
+    """separations_px: centre-to-centre distances between the two references, in px."""
+    seps = np.abs(np.asarray(separations_px, float))
+    if not (math.isfinite(distance_mm) and distance_mm > 0):
+        raise SetupError("The known distance must be a positive number of mm.")
+    if seps.size == 0 or seps.min() < 10:
+        raise SetupError("Reference markers are too close together to set a scale.")
+    s = distance_mm / seps
+    return float(np.median(s)), float(np.std(s))
+
+
+def scale_from_points(p1, p2, distance_mm):
+    px = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+    if px < 10 or not (math.isfinite(distance_mm) and distance_mm > 0):
+        raise SetupError("Ruler points must be at least 10 px apart and the distance positive.")
+    return distance_mm / px
+
+
+class ZeroCapture:  # F10
+    """Collect stationary frames in which all six markers are usable."""
+
+    def __init__(self, cfg):
+        self.cfg, self.samples, self.frames = cfg, [], 0
+
+    def add(self, det):
+        """Returns True when enough samples have been collected; raises if it never will be."""
+        self.frames += 1
+        if all(d["usable"] for d in det.values()):
+            self.samples.append(det)
+        if len(self.samples) >= self.cfg["zero_samples"]:
+            return True
+        if self.frames >= self.cfg["zero_max_frames"]:
+            raise SetupError(f"Zero failed: only {len(self.samples)} complete frames out of "
+                             f"{self.frames}. All six markers must be visible and sharp.")
+        return False
+
+    def finish(self, mm_per_px=None):
+        cfg = self.cfg
+        pairs = [[s[i] for i in cfg["references"].values()] for s in self.samples]
+        lengths = np.array([reference_frame(p)[2] for p in pairs])
+        length0 = float(np.median(lengths))
+        zero, noise = {}, {}
+        for name, i in cfg["targets"].items():
+            rel = np.array([along_axis(s[i], p, length0) for s, p in zip(self.samples, pairs)])
+            half = len(rel) // 2
+            drift = abs(np.median(rel[:half]) - np.median(rel[half:])) if half else 0.0
+            zero[name], noise[name] = float(np.median(rel)), float(rel.std())
+            if max(noise[name], drift) > cfg["zero_max_std_px"]:
+                raise SetupError(f"Zero failed: {name} was not still (std {noise[name]:.2f} px, "
+                                 f"drift {drift:.2f} px, limit {cfg['zero_max_std_px']} px).")
+        scale_std = None
+        if mm_per_px is None:
+            if cfg["reference_distance_mm"] is None:
+                raise SetupError("No scale: set reference_distance_mm in config, or use "
+                                 "--ruler-mm or --mm-per-px.")
+            mm_per_px, scale_std = scale_from_references(lengths, cfg["reference_distance_mm"])
+        line = np.median([reference_frame(p)[1] for p in pairs], axis=0)
+        side = {i: float(np.median([s[i]["side"] for s in self.samples])) for i in self.samples[0]}
+        edges = {i: np.median([s[i]["edges"] for s in self.samples], axis=0).tolist()
+                 for i in self.samples[0]}
+        return {"along_axis_px": zero, "noise_px": noise,
+                "noise_mm": {n: v * mm_per_px for n, v in noise.items()},
+                "mm_per_px": float(mm_per_px), "mm_per_px_std": scale_std,
+                "reference_length_px": length0,
+                "reference_angle_deg": math.degrees(math.atan2(line[1], line[0])),
+                "marker_side_px": side, "marker_edges_px": edges, "samples": len(self.samples)}
+
+
+def setup_warnings(zero, cfg):
+    """Things that make the numbers doubtful. They do not stop the trial."""
+    out, limit = [], cfg["warn_percent"]
+    ref_side = np.mean([zero["marker_side_px"][i] for i in cfg["references"].values()])
+    off = (cfg["marker_size_mm"] / ref_side / zero["mm_per_px"] - 1) * 100
+    if abs(off) > limit:
+        out.append(f"Scale check: reference marker size suggests a scale {off:+.1f}% different from "
+                   "the one in use. Re-measure marker_size_mm and the known distance.")
+    for name, i in cfg["targets"].items():
+        off = (zero["marker_side_px"][i] / ref_side - 1) * 100
+        if abs(off) > limit:
+            where = "closer to" if off > 0 else "farther from"
+            out.append(f"Plane check: {name} looks {off:+.1f}% in size versus the references, so it may be "
+                       f"{where} the camera, or the camera is not square to the plane. Its "
+                       f"displacement would be wrong by roughly {off:+.1f}%.")
+    refs = [zero["marker_side_px"][i] for i in cfg["references"].values()]
+    diff = (refs[1] / refs[0] - 1) * 100
+    if abs(diff) > limit:
+        out.append(f"Angle check: the two reference markers differ {diff:+.1f}% in apparent size. "
+                   "The camera may not be facing the plane squarely.")
+    return out
+
+
+def check_size(det, zero, cfg):
+    """Mark a marker unusable if any of its four edges differs from its zero-time length.
+
+    A partly covered marker is often still detected, but with wrong corners, so its centre
+    is wrong. Its edges then look shorter or longer than when the scene was still. Normal
+    frame-to-frame variation is well under 1 %, so the limit (max_edge_change_percent)
+    can be small. Motion blur can also trigger it; such frames are then reported invalid.
+    """
+    limit = cfg["max_edge_change_percent"] / 100
+    for i, d in det.items():
+        if d["usable"]:
+            ref = np.asarray(zero["marker_edges_px"][i])
+            if np.max(np.abs(np.asarray(d["edges"]) / ref - 1)) > limit:
+                d.update(usable=False, reason="size_changed")
+    return det
+
+
+def check_reference(det, zero, cfg):  # F11
+    """Return (pair, confidence, reason). pair is None if the references cannot be trusted.
+
+    Small turning and shifting are corrected in along_axis(); larger changes mean the setup was
+    disturbed, so the frame is rejected as reference_moved.
+    """
+    pair = reference_pair(det, cfg)
+    if pair is None:
+        return None, 0.0, "reference_lost"
+    _, axis, length = reference_frame(pair)
+    turn = math.degrees(math.atan2(axis[1], axis[0])) - zero["reference_angle_deg"]
+    turn = (turn + 180) % 360 - 180
+    stretch = (length / zero["reference_length_px"] - 1) * 100
+    if (abs(turn) > cfg["reference_max_rotation_deg"]
+            or abs(stretch) > cfg["reference_max_stretch_percent"]):
+        return None, 0.0, "reference_moved"
+    return pair, min(p["confidence"] for p in pair), "ok"
+
+
+def displacements(det, zero, cfg):  # F12
+    """One entry per target, always. Invalid means x_mm is None, never 0."""
+    pair, ref_conf, ref_reason = check_reference(det, zero, cfg)
+    out = []
+    for name, i in cfg["targets"].items():
+        d = det[i]
+        reason = d["reason"] if not d["usable"] else ref_reason
+        if reason == "ok":
+            a = along_axis(d, pair, zero["reference_length_px"])
+            x = cfg["x_sign"] * zero["mm_per_px"] * (a - zero["along_axis_px"][name])
+            out.append({"name": name, "id": i, "x_mm": float(x), "valid": True,
+                        "confidence": min(d["confidence"], ref_conf), "reason": "ok"})
+        else:
+            out.append({"name": name, "id": i, "x_mm": None, "valid": False,
+                        "confidence": 0.0, "reason": reason})
+    status = ref_reason if ref_reason != "ok" else (
+        "ok" if all(m["valid"] for m in out) else "degraded")
+    return out, status
+
+
+class LossTracker:  # F13
+    """One marker_lost event after N bad frames in a row; one marker_recovered on return."""
+
+    def __init__(self, cfg):
+        self.limit = cfg["loss_threshold_frames"]
+        self.bad = {}
+
+    def update(self, det, frame_id, t_ms):
+        events = []
+        for i in sorted(det):
+            n = self.bad.get(i, 0)
+            if det[i]["usable"]:
+                if n >= self.limit:
+                    events.append({"type": "marker_recovered", "id": i,
+                                   "frame_id": frame_id, "t_ms": t_ms})
+                self.bad[i] = 0
+            else:
+                self.bad[i] = n + 1
+                if n + 1 == self.limit:
+                    events.append({"type": "marker_lost", "id": i,
+                                   "frame_id": frame_id, "t_ms": t_ms})
+        return events

@@ -1,0 +1,24 @@
+{
+  "dictionary": "DICT_4X4_50",
+  "references": {"REF_LEFT": 0, "REF_RIGHT": 1},
+  "targets": {"BASE": 10, "FLOOR_1": 21, "FLOOR_2": 22, "FLOOR_3": 23},
+
+  "marker_size_mm": 38.5,
+  "reference_distance_mm": null,
+  "x_sign": 1,
+
+  "zero_samples": 30,
+  "zero_max_frames": 150,
+  "zero_max_std_px": 0.5,
+
+  "confidence_threshold": 0.5,
+  "min_side_px": 20,
+  "sharpness_low": 10.0,
+  "sharpness_high": 50.0,
+
+  "loss_threshold_frames": 3,
+  "reference_max_rotation_deg": 1.0,
+  "reference_max_stretch_percent": 0.5,
+  "max_edge_change_percent": 2.0,
+  "warn_percent": 3.0
+}

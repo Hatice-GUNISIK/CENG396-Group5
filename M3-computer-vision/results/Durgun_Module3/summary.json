@@ -1,0 +1,34 @@
+{
+  "stop_reason": "end_of_video",
+  "frames_measured": 415,
+  "targets": {
+    "BASE": {
+      "valid": 415,
+      "invalid": 0,
+      "min_mm": -0.04610415868763536,
+      "max_mm": 0.04281761250657365,
+      "invalid_reasons": {}
+    },
+    "FLOOR_1": {
+      "valid": 415,
+      "invalid": 0,
+      "min_mm": -0.013498239258627883,
+      "max_mm": 0.03028592614188976,
+      "invalid_reasons": {}
+    },
+    "FLOOR_2": {
+      "valid": 415,
+      "invalid": 0,
+      "min_mm": -0.015887569076165155,
+      "max_mm": 0.033466714860786215,
+      "invalid_reasons": {}
+    },
+    "FLOOR_3": {
+      "valid": 415,
+      "invalid": 0,
+      "min_mm": -0.029785772695158145,
+      "max_mm": 0.030854653546969472,
+      "invalid_reasons": {}
+    }
+  }
+}

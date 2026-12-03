@@ -1,0 +1,46 @@
+{
+  "stop_reason": "end_of_video",
+  "frames_measured": 647,
+  "targets": {
+    "BASE": {
+      "valid": 401,
+      "invalid": 246,
+      "min_mm": -0.04240273101147661,
+      "max_mm": 0.2607360377461687,
+      "invalid_reasons": {
+        "missing": 246
+      }
+    },
+    "FLOOR_1": {
+      "valid": 524,
+      "invalid": 123,
+      "min_mm": -0.5487361309257636,
+      "max_mm": 0.056535954731011036,
+      "invalid_reasons": {
+        "missing": 122,
+        "size_changed": 1
+      }
+    },
+    "FLOOR_2": {
+      "valid": 403,
+      "invalid": 244,
+      "min_mm": -1.0540696303363244,
+      "max_mm": 0.04246460815437516,
+      "invalid_reasons": {
+        "reference_lost": 99,
+        "missing": 141,
+        "size_changed": 4
+      }
+    },
+    "FLOOR_3": {
+      "valid": 375,
+      "invalid": 272,
+      "min_mm": -1.7145407992167598,
+      "max_mm": 0.038185296697804356,
+      "invalid_reasons": {
+        "reference_lost": 99,
+        "missing": 173
+      }
+    }
+  }
+}
