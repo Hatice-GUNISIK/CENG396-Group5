@@ -205,8 +205,9 @@ if __name__ == "__main__":
 
 
 class FourImuTests(unittest.TestCase):
-    """The mock IMU has one sensor on every layer, all on one board: one
-    timestamp per reading, the record shape proposed to Module 2."""
+    """The mock IMU has one sensor on every independent layer (base, stage /
+    floor 1, floor 2, roof), all on one board: one timestamp per reading, the
+    record shape proposed to Module 2."""
 
     def _records(self, **kw):
         from app.adapters.synthetic import SyntheticAdapter, IMU_SOURCE
@@ -220,11 +221,22 @@ class FourImuTests(unittest.TestCase):
         self.assertGreater(len(records), 100)
         for record in records[:50]:
             channels = [s.channel for s in record.samples]
-            self.assertEqual(channels, ["base_accel_x", "stage_accel_x", "floor1_accel_x",
+            # Floor 1 is fixed to the stage: STAGE covers the "stage / floor 1"
+            # layer and the fourth sensor sits on floor 2.
+            self.assertEqual(channels, ["base_accel_x", "stage_accel_x",
                                         "floor2_accel_x", "roof_accel_x"])
             self.assertEqual(len({s.source_t_ms for s in record.samples}), 1)
             self.assertEqual([x["id"] for x in record.raw["sensors"]],
-                             ["BASE", "STAGE", "FLOOR_1", "FLOOR_2", "FLOOR_3"])
+                             ["BASE", "STAGE", "FLOOR_2", "FLOOR_3"])
+
+    def test_floor_1_moves_with_the_stage(self):
+        from app.adapters.synthetic import SyntheticAdapter
+        from app.config import AppConfig
+        adapter = SyntheticAdapter(AppConfig().clock_registry(), paced=False, duration_ms=10)
+        for t in (0.3, 1.1, 2.7, 5.0):
+            self.assertAlmostEqual(adapter.floor_mm(1, t), adapter.stage_absolute_mm(t), places=9)
+            self.assertAlmostEqual(adapter.floor_mm(1, t, False),
+                                   adapter.stage_absolute_mm(t, False), places=9)
 
     def test_base_acceleration_matches_the_closed_form(self):
         import math

@@ -239,6 +239,18 @@
       <p class="hint error" id="faultError"></p>
     </section>
 
+    <section class="card mockOnly">
+      <h2>OFF vs ON details</h2>
+      <label class="field"><span>Layer in the OFF/ON chart</span>
+        <select id="abLayer">
+          <option value="FLOOR_3">roof</option>
+          <option value="FLOOR_2">floor 2</option>
+          <option value="FLOOR_1">stage / floor 1</option>
+        </select>
+      </label>
+      <div class="abDetails" id="abDetails"></div>
+    </section>
+
     <section class="card">
       <h2>Mode</h2>
       <div class="pair wideFirst">
@@ -253,8 +265,9 @@
           <select id="controlMode"><option value="on">ON</option><option value="off">OFF</option></select>
         </label>
       </div>
-      <label class="field replayOnly"><span>Replay file</span>
-        <input id="replayPath" type="text" placeholder="examples/cv_mock.jsonl" autocomplete="off">
+      <label class="field replayOnly" id="replayField"><span>Replay file</span>
+        <select id="replayPick"><option value="">Choose a file…</option></select>
+        <input id="replayPath" type="text" class="hidden" placeholder="/full/path/to/file.jsonl" autocomplete="off">
       </label>
       <p class="hint recOnly">A record is playing. Close it with ✕ at the top, or choose
         another source here.</p>

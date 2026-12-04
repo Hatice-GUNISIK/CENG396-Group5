@@ -41,10 +41,11 @@ IMU_REFERENCE_FRAME = "configured_sensor_x"
 # EXPECTATIONS.md, section 3. The real installation may use fewer sensors;
 # live mode takes whatever Module 2 actually reports.
 # (sensor id in the record, channel name in Digital Twin and Analytics)
+# Floor 1 is fixed to the stage in the model, so the STAGE sensor measures the
+# "stage / floor 1" layer and the fourth sensor goes on floor 2.
 IMU_SENSORS = (
     ("BASE", "base_accel_x"),
     ("STAGE", "stage_accel_x"),
-    ("FLOOR_1", "floor1_accel_x"),
     ("FLOOR_2", "floor2_accel_x"),
     ("FLOOR_3", "roof_accel_x"),
 )
@@ -60,7 +61,9 @@ DEFAULT_CONTROL_LATENCY_MS = 40.0
 
 # Illustrative sway: gain against the stage motion, and how far each floor lags
 # behind it. Invented display behaviour, not an identified structural model.
-FLOOR_SWAY_GAIN = {"FLOOR_1": 0.25, "FLOOR_2": 0.45, "FLOOR_3": 0.70}
+# Floor 1 is rigidly fixed to the stage, so it has no sway of its own: it is
+# the stage ("stage / floor 1" layer).
+FLOOR_SWAY_GAIN = {"FLOOR_1": 0.0, "FLOOR_2": 0.45, "FLOOR_3": 0.70}
 FLOOR_SWAY_LAG_S = {"FLOOR_1": 0.08, "FLOOR_2": 0.14, "FLOOR_3": 0.20}
 
 

@@ -2,9 +2,9 @@
 
 **Result: PASS** - 56 of 56 checks passed across 18 scenarios, plus the OFF/ON comparison pair.
 
-- Generated: 2026-12-03 07:52:07 UTC
+- Generated: 2026-12-04 11:31:14 UTC
 - Version: 0.5.0
-- Python 3.13.18 on Linux 6.18.44-fc-v1157 (x86_64)
+- Python 3.13.18 on Linux 6.18.44-fc-v1252 (x86_64)
 - Acceptance policy: max analysis gap 250 ms, minimum coverage 0.60, stale after 750 ms
 
 ## What this report does and does not establish
@@ -51,7 +51,7 @@ stabilization works. Those require the real producers and real trials.
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 A valid 0.0 mm is a measurement. It must produce real metrics, not be mistaken for missing data.
 
@@ -68,7 +68,7 @@ A valid 0.0 mm is a measurement. It must produce real metrics, not be mistaken f
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Peak and RMS of a constant signal must both equal that constant.
 
@@ -83,7 +83,7 @@ Peak and RMS of a constant signal must both equal that constant.
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 The reference case. Closed form: peak = A, RMS = A/sqrt(2).
 
@@ -100,7 +100,7 @@ The reference case. Closed form: peak = A, RMS = A/sqrt(2).
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Closed form: RMS = A, since |x| is constant. The reversals also drive the generated roof acceleration past the IMU full scale, so saturated samples must be excluded rather than clipped.
 
@@ -117,7 +117,7 @@ Closed form: RMS = A, since |x| is constant. The reversals also drive the genera
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Closed form: RMS = A/sqrt(3).
 
@@ -132,7 +132,7 @@ Closed form: RMS = A/sqrt(3).
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Closed form for distinct frequencies over whole periods: RMS = sqrt(sum(Ai^2)/2).
 
@@ -147,7 +147,7 @@ Closed form for distinct frequencies over whole periods: RMS = sqrt(sum(Ai^2)/2)
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Irregular content across a band. No closed-form RMS, so the check is that the peak is right, the window stays covered and nothing is dropped while the frequency rises.
 
@@ -164,7 +164,7 @@ Irregular content across a band. No closed-form RMS, so the check is that the pe
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Closed form over the 20 s window: RMS = sqrt(100 * 15 / 20).
 
@@ -179,7 +179,7 @@ Closed form over the 20 s window: RMS = sqrt(100 * 15 / 20).
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 A large peak with a small RMS. Closed form RMS = sqrt(144*0.2/20); the tolerance covers sampling a 0.2 s pulse at ~33 Hz.
 
@@ -194,7 +194,7 @@ A large peak with a small RMS. Closed form RMS = sqrt(144*0.2/20); the tolerance
 *Injected fault:* no injected faults  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 No closed form. The property under test is reproducibility: the same scenario must produce the same numbers on every run.
 
@@ -209,7 +209,7 @@ No closed form. The property under test is reproducibility: the same scenario mu
 *Injected fault:* FLOOR_3 lost 6-6.6s  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 20 CV frames at ~33 Hz fall inside the 0.6 s loss. They must become gaps, not zeros, with one loss event and one recovery event, while the other targets keep reporting.
 
@@ -228,7 +228,7 @@ No closed form. The property under test is reproducibility: the same scenario mu
 *Injected fault:* FLOOR_3 lost 2-12s  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Half the window is unusable. The RMS must be withheld rather than reported from the surviving half as if it described the trial.
 
@@ -244,7 +244,7 @@ Half the window is unusable. The RMS must be withheld rather than reported from 
 *Injected fault:* CV reference lost 8-10s  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 A lost reference invalidates every CV displacement, not only the target that happens to be occluded.
 
@@ -261,7 +261,7 @@ A lost reference invalidates every CV displacement, not only the target that hap
 *Injected fault:* imu_sim silent 15-21s  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 11169
+*Samples ingested:* 9669
 
 One source failing must not take the others with it. The IMU goes stale while the camera and controller feeds stay live.
 
@@ -278,7 +278,7 @@ One source failing must not take the others with it. The IMU goes stale while th
 *Injected fault:* IMU saturates beyond 0.03 m/s2  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Saturated samples carry no number and are excluded from the acceleration metrics; the displacement metrics are untouched.
 
@@ -294,7 +294,7 @@ Saturated samples carry no number and are excluded from the acceleration metrics
 *Injected fault:* every 10th CV frame duplicated  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 A repeated (source, trial, sequence, channel) must be counted once. Double counting would inflate every metric.
 
@@ -310,7 +310,7 @@ A repeated (source, trial, sequence, channel) must be counted once. Double count
 *Injected fault:* every 17th CV pair out of order  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13514
+*Samples ingested:* 11513
 
 A late record must not rewind the live view. It is refused by the display buffer and counted, not quietly inserted into the past.
 
@@ -325,7 +325,7 @@ A late record must not rewind the live view. It is refused by the display buffer
 *Injected fault:* no clock map for imu_sim  
 *Reported control mode:* ON  
 *Run length:* 20 s, analysis window 0-20 s  
-*Samples ingested:* 13674
+*Samples ingested:* 11673
 
 Without an approved clock map the stream is usable on its own labelled timeline but must never be presented as synchronized with the camera.
 

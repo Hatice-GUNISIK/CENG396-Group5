@@ -66,3 +66,27 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplayFileListTests(unittest.TestCase):
+    def test_test_data_is_offered_with_paths_relative_to_the_module(self):
+        from app.config import replay_files
+        paths = [f["path"] for f in replay_files()]
+        self.assertIn("test-data/m3/Hizli_Hareket.jsonl", paths)
+        self.assertIn("test-data/m2/imu_capture.ndjson", paths)
+        self.assertLess(paths.index("test-data/m3/Durgun.jsonl"),
+                        paths.index("test-data/m2/imu_capture.ndjson"))
+
+    def test_relative_replay_path_is_accepted_from_any_working_folder(self):
+        import os
+        import tempfile
+        from app.config import AppConfig, resolve_replay_path
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as elsewhere:
+            os.chdir(elsewhere)
+            try:
+                config = AppConfig(source_mode="replay",
+                                   replay_path="test-data/m3/Durgun.jsonl").validate()
+                self.assertTrue(resolve_replay_path(config.replay_path).is_file())
+            finally:
+                os.chdir(here)

@@ -3,7 +3,7 @@
   "schema_version": 1,
   "id": "example_mock",
   "name": "example_mock",
-  "created_utc": "2026-12-02T10:45:55+00:00",
+  "created_utc": "2026-12-03T15:59:03+00:00",
   "origin": "simulated",
   "note": "Mock simulation, not a measurement. Same input in both runs.",
   "runs": {

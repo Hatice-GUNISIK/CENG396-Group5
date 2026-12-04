@@ -60,7 +60,8 @@ class AbTests(unittest.TestCase):
                 self.assertAlmostEqual(base, stage, places=6)
 
     def test_no_motion_gives_undefined_not_zero_percent(self):
-        result = ab_comparison(AppConfig(simulated_waveform="zero").validate())
+        result = ab_comparison(AppConfig(simulated_waveform="sine",
+                                         simulated_base_amplitude_mm=0.0).validate())
         rms = result["summary"]["roof_rms"]
         self.assertIsNone(rms["reduction_pct"])
         self.assertIn("zero", rms["reason"])

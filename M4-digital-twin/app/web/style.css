@@ -183,7 +183,7 @@ body.focus .lgToggle,body.focus .legend label.off{display:none}
 
 /* --------------------------------------------------------- live producers */
 body.mode-live .mockOnly, body.mode-replay .mockOnly{display:none}
-body:not(.mode-replay) .replayOnly{display:none}
+body:not(.mode-replay) .replayOnly:not(.show){display:none}
 body:not(.mode-live) .liveOnly{display:none}
 body.mode-simulated .notMock{display:none}
 .producers{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
@@ -420,3 +420,9 @@ body.focus .summary .val{font-size:1.05rem}
 #recChart{width:100%;height:200px;display:block}
 body.recLoaded #chipControl,body.recLoaded #chipStreams,body.recLoaded .replayOnly{display:none}
 body:not(.recLoaded) .recOnly{display:none}
+.abDetails p{margin:.15rem 0 .35rem;font-size:.76rem;color:var(--ink-2);line-height:1.4}
+.abDetails .formula{color:var(--muted)}
+.abDetails .match{color:var(--ok)} .abDetails .nomatch{color:var(--warn)}
+#abTrendLegend label{display:inline-flex;align-items:center;gap:.35rem;margin-right:1rem;cursor:pointer}
+#abTrendLegend label.off .nm{opacity:.45}
+#abTrendLegend .sw{flex:none}

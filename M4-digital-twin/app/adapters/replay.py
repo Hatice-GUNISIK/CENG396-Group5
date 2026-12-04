@@ -17,6 +17,7 @@ from ..model import Event, RecordRejected, Sample
 from ..pacing import PlaybackClock
 from .base import RawRecord, SourceAdapter
 from .cv import CvRecordAdapter
+from .imu import ImuRecordAdapter, is_imu_record
 
 MAX_LINE_BYTES = 1 << 20
 
@@ -29,7 +30,7 @@ class JsonlReplayAdapter(SourceAdapter):
                  recorded_origin="synthetic", source_override=None, playback=None,
                  start_ms=None, end_ms=None):
         self.clocks = clocks
-        self.path = Path(path)
+        self.path = Path(path).expanduser()
         self.source_id = f"replay:{self.path.name}"
         self.label = f"REPLAY ({self.path.name})"
         if not math.isfinite(speed) or speed <= 0:
@@ -40,6 +41,8 @@ class JsonlReplayAdapter(SourceAdapter):
         self.source_override = source_override
         self._cv = CvRecordAdapter(clocks, source_override=source_override,
                                    origin="replay", recorded_origin=recorded_origin)
+        self._imu = ImuRecordAdapter(clocks, origin="replay", recorded_origin=recorded_origin,
+                                     source_override=source_override)
         self.playback = playback
         # Optional stretch to play, in ms from the file's first record. A
         # record's OFF and ON runs are both cut to the same stretch of shaking.
@@ -61,6 +64,8 @@ class JsonlReplayAdapter(SourceAdapter):
         if not isinstance(record, dict):
             raise RecordRejected(f"line {line_number}: record must be a JSON object")
         kind = record.get("type")
+        if is_imu_record(record):
+            return self._imu.normalize(record)
         if kind == "measurement" and isinstance(record.get("markers"), list):
             return self._cv.normalize(record)
         if kind == "sample":

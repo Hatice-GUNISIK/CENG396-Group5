@@ -104,3 +104,75 @@ class ClosedFormTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IzmitRecordTests(unittest.TestCase):
+    """The real 1999 Izmit record (PEER RSN1165, IZT 90°), scaled to the model."""
+
+    def test_peak_equals_amplitude_and_the_record_ends(self):
+        from app import waveforms
+        for amplitude in (5.0, 10.0):
+            wave = waveforms.get("izmit1999", amplitude_mm=amplitude)
+            values = [wave.value_mm(i / 200.0) for i in range(0, 6400)]
+            self.assertAlmostEqual(max(abs(v) for v in values), amplitude, places=6)
+            self.assertEqual(max(abs(v) for v in values[6000:]), 0.0)
+            self.assertEqual(wave.value_mm(0.0), 0.0)
+
+    def test_acceleration_is_the_recordings_own_and_matches_the_displacement(self):
+        import statistics
+        from app import waveforms
+        wave = waveforms.get("izmit1999", amplitude_mm=10.0)
+        h = 0.02
+        times = [i * 0.1 for i in range(10, 280)]
+        numeric = [(wave.value_mm(t + h) - 2 * wave.value_mm(t) + wave.value_mm(t - h)) / h / h / 1000
+                   for t in times]
+        recorded = [sum(wave.acceleration_m_s2(t + k * 0.005) for k in range(-4, 5)) / 9 for t in times]
+        self.assertGreater(statistics.correlation(numeric, recorded), 0.95)
+
+
+class RealRecordTests(unittest.TestCase):
+    """Every real earthquake record: scaled to Amplitude, at rest outside the
+    recording, and its acceleration agrees with its displacement."""
+
+    def test_each_record_peaks_at_amplitude_and_ends_at_rest(self):
+        from app import waveforms
+        for name in waveforms.REAL_RECORDS:
+            with self.subTest(name):
+                seconds = waveforms.record_seconds(name)
+                wave = waveforms.get(name, amplitude_mm=8.0)
+                values = [wave.value_mm(i / 200.0) for i in range(0, int(seconds * 200) + 400)]
+                self.assertAlmostEqual(max(abs(v) for v in values), 8.0, places=6)
+                self.assertEqual(wave.value_mm(0.0), 0.0)
+                self.assertEqual(wave.value_mm(seconds + 1.0), 0.0)
+
+    def test_acceleration_matches_the_displacement(self):
+        import statistics
+        from app import waveforms
+        for name in ("maras2023", "istanbul2025"):
+            with self.subTest(name):
+                wave = waveforms.get(name, amplitude_mm=10.0)
+                h = 0.02
+                end = waveforms.record_seconds(name) - 1.0
+                times = [i * 0.1 for i in range(10, int(end * 10))]
+                numeric = [(wave.value_mm(t + h) - 2 * wave.value_mm(t) + wave.value_mm(t - h)) / h / h / 1000
+                           for t in times]
+                recorded = [sum(wave.acceleration_m_s2(t + k * 0.005) for k in range(-4, 5)) / 9
+                            for t in times]
+                self.assertGreater(statistics.correlation(numeric, recorded), 0.9)
+
+
+class MenuTests(unittest.TestCase):
+    def test_menu_offers_only_the_chosen_waveforms(self):
+        from app import waveforms
+        self.assertEqual(waveforms.names(),
+                         ["sine", "multitone", "chirp", "noise",
+                          "izmit1999", "maras2023", "istanbul2025"])
+
+    def test_removed_signals_are_refused_as_mock_input(self):
+        from app.config import AppConfig, ConfigError
+        for name in ("zero", "constant", "square", "triangle", "sawtooth", "step", "impulse"):
+            with self.subTest(name):
+                config = AppConfig()
+                config.simulated_waveform = name
+                with self.assertRaises(ConfigError):
+                    config.validate()

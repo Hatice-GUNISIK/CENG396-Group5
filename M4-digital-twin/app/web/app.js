@@ -15,19 +15,20 @@ const ACCEL_ORDER = ["base_accel_x", "stage_accel_x", "floor1_accel_x",
 const CHANNEL_VAR = {
   BASE: "--c-base", FLOOR_1: "--c-f1", FLOOR_2: "--c-f2",
   FLOOR_3: "--c-f3", stage_relative_x: "--c-stage",
-  base_accel_x: "--c-base", stage_accel_x: "--c-stage", floor1_accel_x: "--c-f1",
+  base_accel_x: "--c-base", stage_accel_x: "--c-f1", floor1_accel_x: "--c-f1",
   floor2_accel_x: "--c-f2", roof_accel_x: "--c-f3",
 };
 const PRETTY = {
-  BASE: "base", FLOOR_1: "floor 1", FLOOR_2: "floor 2", FLOOR_3: "roof",
-  stage_relative_x: "stage", base_accel_x: "base accel", stage_accel_x: "stage accel",
+  BASE: "base", FLOOR_1: "stage / floor 1", FLOOR_2: "floor 2", FLOOR_3: "roof",
+  stage_relative_x: "stage vs base", base_accel_x: "base accel",
+  stage_accel_x: "stage / floor 1 accel",
   floor1_accel_x: "floor 1 accel", floor2_accel_x: "floor 2 accel", roof_accel_x: "roof accel",
 };
 const FAULT_IDS = ["fault_marker_loss", "fault_reference_loss", "fault_imu_dropout",
   "fault_imu_saturation", "fault_duplicates", "fault_unmapped_imu_clock"];
 // The acceleration chart's legend already says "acceleration" in its title, so
 // there the layer name alone is enough and the rows stay short.
-const SHORT_ACCEL = { base_accel_x: "base", stage_accel_x: "stage", floor1_accel_x: "floor 1",
+const SHORT_ACCEL = { base_accel_x: "base", stage_accel_x: "stage / floor 1", floor1_accel_x: "floor 1",
   floor2_accel_x: "floor 2", roof_accel_x: "roof" };
 const unitText = (unit) => (unit === "m/s2" ? "m/s²" : unit || "");
 // Reasons the sources report, in words an observer understands.
@@ -345,7 +346,7 @@ function renderLegend(node, entries) {
 }
 
 function wireLegendToggles() {
-  for (const id of ["dispLegend", "accelLegend"]) {
+  for (const id of ["dispLegend", "accelLegend", "abTrendLegend"]) {
     el(id).addEventListener("change", (event) => {
       const item = event.target.closest("label[data-ch]");
       if (!item) return;
@@ -366,12 +367,16 @@ const node = (name, attrs, text) => {
   return element;
 };
 
+// Floor 1 is fixed to the stage: one layer, "stage / floor 1", drawn as one
+// block. Its position is the camera's FLOOR_1 marker, or base + the stage
+// offset Module 1 reports when the marker is missing.
 const ROWS = [
   { key: "FLOOR_3", y: 44, w: 128, h: 20 },
-  { key: "FLOOR_2", y: 96, w: 128, h: 20 },
-  { key: "FLOOR_1", y: 148, w: 128, h: 20 },
+  { key: "FLOOR_2", y: 112, w: 128, h: 20 },
 ];
-const STAGE_Y = 206, STAGE_W = 152, STAGE_H = 15;
+// Drawn as two stacked rectangles that always move together: floor 1 (same
+// size as the floors above) sitting on the slightly wider stage.
+const STAGE_Y = 176, STAGE_W = 152, STAGE_H = 13, FLOOR1_W = 128, FLOOR1_H = 20;
 const BASE_Y = 240, BASE_W = 180, BASE_H = 17;
 const TABLE_Y = 282;
 const CENTRE = 250, GUTTER = 62, HALF_LIMIT = 150;
@@ -401,8 +406,8 @@ function renderStructure(state) {
 
   // Fit the current motion to the view instead of clipping it, and say what
   // scale that produced. Never magnify beyond the configured px/mm.
-  const magnitudes = [baseValue, stageAbsolute,
-    value("FLOOR_1"), value("FLOOR_2"), value("FLOOR_3")]
+  const stageFloor = value("FLOOR_1") !== null ? value("FLOOR_1") : stageAbsolute;
+  const magnitudes = [baseValue, stageFloor, value("FLOOR_2"), value("FLOOR_3")]
     .filter((v) => v !== null).map(Math.abs);
   const largest = Math.max(2, ...magnitudes);
   const widest = Math.max(BASE_W, STAGE_W, ...ROWS.map((r) => r.w)) / 2;
@@ -430,19 +435,27 @@ function renderStructure(state) {
   // not the amber "NO DATA" that marks a real gap.
   const waiting = waitingToStart();
   const gapColor = waiting ? palette.muted : palette.warn;
-  const layer = (key, label, y, w, h, mm, colorKey) => {
+  const layer = (key, label, y, w, h, mm, colorKey, under) => {
     const known = mm !== null;
     const x = known ? xOf(mm) : CENTRE;
     const color = palette.channel[colorKey || key] || palette.muted;
-    svg.appendChild(node("rect", {
-      x: x - w / 2, y, width: w, height: h, rx: 3,
-      fill: known ? color : gapColor, "fill-opacity": known ? 0.22 : 0.08,
-      stroke: known ? color : gapColor,
+    const box = (bx, by, bw, bh, c) => svg.appendChild(node("rect", {
+      x: bx - bw / 2, y: by, width: bw, height: bh, rx: 3,
+      fill: known ? c : gapColor, "fill-opacity": known ? 0.22 : 0.08,
+      stroke: known ? c : gapColor,
       "stroke-width": known ? 1.4 : 1.6,
       "stroke-dasharray": known ? "" : "6 4",
     }));
+    // An optional wider rectangle right under this one (the stage under
+    // floor 1); it moves with the layer because it is the same rigid body.
+    if (under) box(x, y + h, under.w, under.h, palette.channel[under.colorKey] || color);
+    box(x, y, w, h, color);
+    // WAITING / NO DATA goes in the stage (the lower, wider rectangle) when
+    // there is one: the layer's data is the stage's, not a separate floor 1.
+    const textY = under ? y + h + under.h / 2 + 3.5 : y + h / 2 + 3.5;
+    if (under) h += under.h;
     if (!known) {
-      svg.appendChild(node("text", { x: CENTRE, y: y + h / 2 + 3.5, "font-size": 9.5,
+      svg.appendChild(node("text", { x: CENTRE, y: textY, "font-size": 9.5,
         "font-weight": 700, fill: gapColor, "text-anchor": "middle" },
         waiting ? "WAITING" : "NO DATA"));
     }
@@ -455,11 +468,12 @@ function renderStructure(state) {
   };
 
   layer("BASE", "base", BASE_Y * k, BASE_W, BASE_H * hk, baseValue);
-  layer("stage_relative_x", "stage", STAGE_Y * k, STAGE_W, STAGE_H * hk, stageAbsolute);
+  layer("FLOOR_1", "stage / floor 1", STAGE_Y * k, FLOOR1_W, FLOOR1_H * hk, stageFloor,
+    "FLOOR_1", { w: STAGE_W, h: STAGE_H * hk, colorKey: "stage_relative_x" });
   for (const row of rowsK) layer(row.key, PRETTY[row.key], row.y, row.w, row.h, value(row.key));
 
   // Columns only between two known neighbours; a gap stays a gap.
-  const chain = ["stage_relative_x", "FLOOR_1", "FLOOR_2", "FLOOR_3"];
+  const chain = ["FLOOR_1", "FLOOR_2", "FLOOR_3"];
   for (let i = 0; i < chain.length - 1; i += 1) {
     const lower = placed[chain[i]], upper = placed[chain[i + 1]];
     if (!lower || !upper) continue;
@@ -656,6 +670,12 @@ function renderControls(payload) {
     el("frequency").disabled = !simulated || (entry && !entry.uses_frequency);
   }
   syncControl("sourceMode", payload.source_mode);
+  // After a page reload in replay mode, show which file is playing.
+  if (payload.source_mode === "replay" && payload.replay_path
+      && !el("replayPath").value.trim() && document.activeElement !== el("replayPick")) {
+    el("replayPath").value = payload.replay_path;
+    loadReplayFiles();
+  }
   for (const mode of ["simulated", "live", "replay"]) {
     document.body.classList.toggle(`mode-${mode}`, payload.source_mode === mode);
   }
@@ -688,9 +708,10 @@ const AB_SPAN_MS = 20000;       // chart span, same as the live charts
 
 const AB = {
   w: 380, h: 300, centre: 190, room: 150,
-  rows: [{ key: "FLOOR_3", y: 34, w: 132, h: 22 }, { key: "FLOOR_2", y: 92, w: 132, h: 22 },
-         { key: "FLOOR_1", y: 150, w: 132, h: 22 }],
-  stage: { y: 206, w: 160, h: 15 }, base: { y: 236, w: 186, h: 17 }, table: 268,
+  rows: [{ key: "FLOOR_3", y: 34, w: 132, h: 22 }, { key: "FLOOR_2", y: 104, w: 132, h: 22 }],
+  // "stage / floor 1": floor 1 (same size as the floors above) on the wider stage
+  stage: { y: 172, w: 132, h: 22, under: { w: 160, h: 13 } },
+  base: { y: 236, w: 186, h: 17 }, table: 268,
 };
 
 let abModel = null;             // from status: formula, window, caveat
@@ -831,27 +852,33 @@ function drawMini(svg, run, i, accent) {
   const waiting = waitingToStart();
 
   const placed = {};
-  const bar = (key, spec, mm, color) => {
+  const bar = (key, spec, mm, color, underColor) => {
     const known = mm !== null && mm !== undefined;
     const cx = known ? x(mm) : AB.centre;
-    svg.appendChild(node("rect", { x: cx - spec.w / 2, y: spec.y, width: spec.w,
-      height: spec.h, rx: 4, fill: known ? color : "none", "fill-opacity": known ? 0.22 : 0,
-      stroke: known ? color : palette.muted, "stroke-width": known ? 1.6 : 1.2,
+    const box = (by, bw, bh, c) => svg.appendChild(node("rect", { x: cx - bw / 2, y: by,
+      width: bw, height: bh, rx: 4, fill: known ? c : "none", "fill-opacity": known ? 0.22 : 0,
+      stroke: known ? c : palette.muted, "stroke-width": known ? 1.6 : 1.2,
       "stroke-dasharray": known ? "" : "5 4" }));
+    if (spec.under) box(spec.y + spec.h, spec.under.w, spec.under.h, underColor || color);
+    box(spec.y, spec.w, spec.h, color);
     if (!known) {
-      svg.appendChild(node("text", { x: AB.centre, y: spec.y + spec.h / 2 + 3.5,
+      svg.appendChild(node("text", { x: AB.centre,
+        y: spec.under ? spec.y + spec.h + spec.under.h / 2 + 3.5 : spec.y + spec.h / 2 + 3.5,
         "font-size": 9.5, "font-weight": 700, fill: waiting ? palette.muted : palette.warn,
         "text-anchor": "middle" }, waiting ? "WAITING" : "NO DATA"));
     }
     placed[key] = known ? { x: cx, y: spec.y, h: spec.h } : null;
   };
   bar("BASE", AB.base, value("BASE"), palette.channel.BASE);
-  bar("STAGE", AB.stage, value("STAGE"), palette.channel.stage_relative_x);
+  // Floor 1 is fixed to the stage: one "stage / floor 1" block.
+  const stageFloor = value("FLOOR_1") !== null && value("FLOOR_1") !== undefined
+    ? value("FLOOR_1") : value("STAGE");
+  bar("FLOOR_1", AB.stage, stageFloor, palette.channel.FLOOR_1, palette.channel.stage_relative_x);
   for (const row of AB.rows) {
     // Floors keep their own colours here too; red and green mark only the run.
     bar(row.key, row, value(row.key), palette.channel[row.key]);
   }
-  const chain = ["STAGE", "FLOOR_1", "FLOOR_2", "FLOOR_3"];
+  const chain = ["FLOOR_1", "FLOOR_2", "FLOOR_3"];
   for (let k = 0; k < chain.length - 1; k += 1) {
     const lower = placed[chain[k]], upper = placed[chain[k + 1]];
     if (!lower || !upper) continue;
@@ -882,6 +909,9 @@ function prepCanvas(canvas, fallbackH) {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
   ctx.font = "11px system-ui, sans-serif";
+  // A canvas keeps its text and dash settings between frames; start each
+  // frame from the defaults so one drawing cannot shift the next one's labels.
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.setLineDash([]);
   return { ctx, width, height };
 }
 
@@ -905,14 +935,20 @@ function firstIndexAfter(tMin) {
   return lo;
 }
 
+// Which layer the OFF/ON time chart shows; chosen in the control panel.
+let abLayer = ["FLOOR_3", "FLOOR_2", "FLOOR_1"].includes(readPrefs().abLayer)
+  ? readPrefs().abLayer : "FLOOR_3";
+const layerName = (key) => (key === "FLOOR_3" ? "roof" : PRETTY[key]);
+
 function drawAbChart() {
   const { ctx, width, height } = prepCanvas(el("abChart"), 160);
+  const L = abLayer;
   const pad = { l: 46, r: 12, t: 10, b: 20 };
   const plotW = width - pad.l - pad.r, plotH = height - pad.t - pad.b;
   const t = abBuf.t, tMax = t[t.length - 1], tMin = tMax - AB_SPAN_MS;
   const from = firstIndexAfter(tMin);
   let vMax = 1;
-  for (const series of [abBuf.off.FLOOR_3, abBuf.on.FLOOR_3, abBuf.BASE]) {
+  for (const series of [abBuf.off[L], abBuf.on[L], abBuf.BASE]) {
     for (let k = from; k < series.length; k += 1) {
       const v = series[k]; if (v !== null && Math.abs(v) > vMax) vMax = Math.abs(v);
     }
@@ -931,8 +967,8 @@ function drawAbChart() {
   const stamp = `t = ${(tMax / 1000).toFixed(1)} s`;
   ctx.fillText(stamp, width - pad.r - ctx.measureText(stamp).width, height - 6);
   strokeSeries(ctx, xOf, yOf, t, abBuf.BASE, from, palette.muted, 1, [4, 4]);
-  strokeSeries(ctx, xOf, yOf, t, abBuf.off.FLOOR_3, from, palette.off, 1.8);
-  strokeSeries(ctx, xOf, yOf, t, abBuf.on.FLOOR_3, from, palette.on, 2.2);
+  strokeSeries(ctx, xOf, yOf, t, abBuf.off[L], from, palette.off, 1.8);
+  strokeSeries(ctx, xOf, yOf, t, abBuf.on[L], from, palette.on, 2.2);
 }
 
 function drawAbTrend() {
@@ -956,16 +992,27 @@ function drawAbTrend() {
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke();
     ctx.fillStyle = palette.muted; ctx.fillText(`${v}%`, 6, y + 3);
   }
-  if (abModel.predicted_reduction_pct !== null) {
-    ctx.strokeStyle = palette.muted; ctx.setLineDash([4, 4]);
+  // The ideal reduction: what the formula predicts from the mock controller's
+  // gain and latency (an ideal stabilizer, not a measurement).
+  // The formula exists only for a single frequency; with any other input
+  // there is no ideal line, so its legend entry goes too.
+  const idealItem = el("abTrendLegend").querySelector('label[data-ch="trend:IDEAL"]');
+  if (idealItem) idealItem.style.display = abModel.predicted_reduction_pct === null ? "none" : "";
+  if (abModel.predicted_reduction_pct !== null && !hiddenChannels.has("trend:IDEAL")) {
+    ctx.strokeStyle = palette.muted; ctx.lineWidth = 1.2; ctx.setLineDash([4, 4]);
     const y = yOf(abModel.predicted_reduction_pct);
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke();
     ctx.setLineDash([]);
   }
-  for (const key of FLOOR_KEYS) {
+  // With one input frequency every floor shows the same reduction and the
+  // lines coincide. Roof is drawn first as a wide solid line, the others on
+  // top dashed and dotted, so all of them stay visible when they overlap.
+  for (const key of TREND_ORDER) {
+    if (hiddenChannels.has(`trend:${key}`)) continue;
     strokeSeries(ctx, xOf, yOf, t, abBuf.trend[key], from, palette.channel[key],
-      key === "FLOOR_3" ? 2.2 : 1.5);
+      TREND_STYLE[key].w, TREND_STYLE[key].dash);
   }
+  ctx.setLineDash([]);
   ctx.fillStyle = palette.muted;
   ctx.fillText(`window ${(abModel.window_ms / 1000).toFixed(1)} s · reduction %`, pad.l, height - 4);
 }
@@ -1018,16 +1065,18 @@ function renderAbNumbers(fresh) {
       const diff = Math.abs(predicted - runRoof);
       check = ` <span class="${diff < 0.5 ? "match" : "nomatch"}">${diff < 0.5 ? "✓ data agrees" : "data differs"}</span>`;
     }
-    model = `<br>formula predicts <b>${pctText(predicted)}</b>${check}
-      <span class="formula">(from gain and latency — not a measurement)</span>`;
+    model = `<br>ideal reduction <b>${pctText(predicted)}</b>${check}
+      <span class="formula">(formula from gain and latency — not a measurement)</span>`;
   }
   // Say what the percentage measures right next to it. A negative change is
   // less roof vibration; a positive one means the stabilizer made it worse.
   const label = roofNow.pct !== null && roofNow.pct !== undefined && roofNow.pct < 0
     ? "roof vibration<br>increase" : "roof vibration<br>reduction";
-  const headline = `<div class="bigRow">${big}<div class="bigLabel">${label}</div></div>
-    <div class="what">roof motion, last ${(abModel.window_ms / 1000).toFixed(1)} s, stabilizer ON vs OFF</div>
-    <div class="run">since this run started <b>${pctText(runRoof)}</b>${model}</div>`;
+  const headline = `<div class="bigRow">${big}<div class="bigLabel">${label}</div></div>`;
+  // The explanation lives in the control panel (hidden in presentation mode).
+  el("abDetails").innerHTML = `<p>Big number: roof motion over the last
+    ${(abModel.window_ms / 1000).toFixed(1)} s, stabilizer ON vs OFF.</p>
+    <p>Since this run started: <b>${pctText(runRoof)}</b></p><p>${model.replace(/^<br>/, "")}</p>`;
 
   const rows = FLOOR_KEYS.map((key) => {
     const now = end === undefined ? { off: null, on: null, pct: null } : floorNow(key, end);
@@ -1110,13 +1159,37 @@ function drawAbStatic() {
   drawAbTrend();
 }
 
+const TREND_ORDER = ["FLOOR_3", "FLOOR_2", "FLOOR_1"];
+const TREND_STYLE = {
+  FLOOR_3: { w: 3.2, dash: [] }, FLOOR_2: { w: 1.6, dash: [7, 4] }, FLOOR_1: { w: 1.6, dash: [2, 3] },
+};
+
+function trendSwatch(key) {
+  const st = TREND_STYLE[key];
+  return `<svg class="sw" width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4"
+    stroke="${palette.channel[key]}" stroke-width="${Math.min(st.w, 2.6)}"
+    stroke-dasharray="${st.dash.join(" ")}"/></svg>`;
+}
+
 function renderAbLegends() {
-  el("abLegend").innerHTML = `<span><i style="background:${palette.off}"></i>roof, OFF</span>
-    <span><i style="background:${palette.on}"></i>roof, ON</span>
+  el("abLegend").innerHTML = `<span><i style="background:${palette.off}"></i>${layerName(abLayer)}, OFF</span>
+    <span><i style="background:${palette.on}"></i>${layerName(abLayer)}, ON</span>
     <span><i style="background:${palette.muted}"></i>base input (same in both)</span>`;
-  el("abTrendLegend").innerHTML = FLOOR_KEYS.map((key) =>
-    `<span><i style="background:${palette.channel[key]}"></i>${key === "FLOOR_3" ? "roof" : PRETTY[key]}</span>`
-  ).join("") + `<span><i style="background:${palette.muted}"></i>formula prediction</span>`;
+  // Checkboxes like the charts above: shown in control mode, hidden with F.
+  el("abTrendLegend").innerHTML = TREND_ORDER.map((key) => {
+    const name = key === "FLOOR_3" ? "roof" : PRETTY[key];
+    const off = hiddenChannels.has(`trend:${key}`);
+    return `<label data-ch="trend:${key}" class="${off ? "off" : ""}" title="show or hide ${name}">
+      <input type="checkbox" class="lgToggle"${off ? "" : " checked"}>${trendSwatch(key)}
+      <span class="nm">${name}</span></label>`;
+  }).join("") + (() => {
+    const off = hiddenChannels.has("trend:IDEAL");
+    return `<label data-ch="trend:IDEAL" class="${off ? "off" : ""}"
+      title="what the formula predicts for an ideal stabilizer with this gain and latency">
+      <input type="checkbox" class="lgToggle"${off ? "" : " checked"}><svg class="sw" width="22" height="8"
+      aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke="${palette.muted}" stroke-width="1.4"
+      stroke-dasharray="4 4"/></svg><span class="nm">ideal reduction</span></label>`;
+  })();
 }
 
 /* -------------------------------------------------------------- refresh */
@@ -1306,12 +1379,18 @@ function applySource() {
   };
   for (const id of FAULT_IDS) body[id] = el(id).checked;
   if (body.source_mode === "replay") body.replay_path = el("replayPath").value;
+  let failed = false;
   return post("/api/source", body).then(() => {
     series.clear();                       // never blend two inputs in one series
     el("actionResult").textContent = "source applied; buffers cleared";
   }).catch((error) => {
+    failed = true;
     el("sourceError").textContent = `Not applied: ${error.message}.`;
-  }).finally(() => setTimeout(() => release(SOURCE_CONTROLS), SETTLE_MS));
+  }).finally(() => setTimeout(() => {
+    release(SOURCE_CONTROLS);
+    // A rejected replay path stays on screen to be corrected.
+    if (failed && body.source_mode === "replay") pending.set("sourceMode", "replay");
+  }, SETTLE_MS));
 }
 
 function renderProducers(payload) {
@@ -1441,8 +1520,75 @@ function wire() {
   }
   for (const id of FAULT_IDS) el(id).addEventListener("change", applyFaults);
   el("controlMode").addEventListener("change", applySource);
-  el("sourceMode").addEventListener("change", applySource);
+  el("sourceMode").addEventListener("change", () => {
+    // Replay needs a file first: show the file list and wait for a choice
+    // instead of applying an empty path.
+    const replay = el("sourceMode").value === "replay";
+    el("replayField").classList.toggle("show", replay);
+    if (replay) loadReplayFiles();
+    if (replay && !el("replayPath").value.trim()) {
+      // Keep "Replay" in the select while a file is chosen; the next Apply
+      // (or switching back) releases it.
+      pending.set("sourceMode", "replay");
+      el("actionResult").textContent = "choose a file to replay";
+      el("replayPick").focus();
+      return;
+    }
+    applySource();
+  });
+  el("replayPick").addEventListener("change", () => {
+    const value = el("replayPick").value;
+    const other = value === OTHER_FILE;
+    el("replayPath").classList.toggle("hidden", !other);
+    if (other) {
+      el("replayPath").value = "";
+      el("actionResult").textContent = "type the full path, then press Enter or Apply";
+      el("replayPath").focus();
+      return;
+    }
+    if (!value) return;
+    el("replayPath").value = value;
+    // Let Space start playback at once instead of reopening this list.
+    el("replayPick").blur();
+    applySource();
+  });
+  loadReplayFiles();
+  el("replayPath").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") applySource();
+  });
 
+}
+
+/* --------------------------------------------------------- replay files */
+// Files under test-data/ (other modules' test outputs) and examples/, offered
+// as a list so nobody types a path during a demo. "Other file" still takes
+// any path.
+const OTHER_FILE = "__other__";
+
+function loadReplayFiles() {
+  return fetch("/api/replay-files").then((r) => r.json()).then(({ files }) => {
+    const pick = el("replayPick");
+    const current = el("replayPath").value.trim();
+    pick.textContent = "";
+    pick.append(new Option("Choose a file…", ""));
+    const groups = new Map();
+    for (const file of files || []) {
+      if (!groups.has(file.group)) {
+        const group = document.createElement("optgroup");
+        group.label = file.group;
+        groups.set(file.group, group);
+        pick.append(group);
+      }
+      const kb = Math.max(1, Math.round(file.bytes / 1024));
+      groups.get(file.group).append(new Option(`${file.name} (${kb} KB)`, file.path));
+    }
+    pick.append(new Option("Other file (type a path)…", OTHER_FILE));
+    const known = (files || []).some((f) => f.path === current);
+    if (known) pick.value = current;
+    else if (current) pick.value = OTHER_FILE;
+    else pick.value = "";
+    el("replayPath").classList.toggle("hidden", pick.value !== OTHER_FILE);
+  }).catch(() => {});
 }
 
 /* ------------------------------------------------------------- records */
@@ -1688,6 +1834,17 @@ function drawRecChart() {
   }
 }
 
+function wireAbLayer() {
+  const select = el("abLayer");
+  select.value = abLayer;
+  select.addEventListener("change", () => {
+    abLayer = select.value;
+    writePrefs({ abLayer });
+    renderAbLegends();
+    if (abBuf && abBuf.t.length) drawAbChart();
+  });
+}
+
 function wireRecords() {
   el("createRecordBtn").addEventListener("click", () => togglePop("createPanel"));
   el("loadRecordBtn").addEventListener("click", () => togglePop("loadPanel"));
@@ -1752,6 +1909,7 @@ initTheme();
 if (readPrefs().focus) setFocus(true);
 wire();
 wireRecords();
+wireAbLayer();
 wireLegendToggles();
 connect();
 refreshMetrics();

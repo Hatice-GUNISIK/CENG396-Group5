@@ -15,6 +15,45 @@ from typing import Optional
 
 from .clockmap import ClockMap, ClockRegistry
 
+# The M4-digital-twin folder. A relative replay path is looked up here too,
+# so test-data/m3/Durgun.jsonl works wherever the server was started from.
+MODULE_ROOT = Path(__file__).resolve().parent.parent
+TEST_DATA_DIR = MODULE_ROOT / "test-data"
+EXAMPLES_DIR = MODULE_ROOT / "examples"
+REPLAY_SUFFIXES = (".jsonl", ".ndjson")
+
+
+def resolve_replay_path(path) -> Path:
+    """The replay file on disk: as given, or relative to the module folder."""
+    given = Path(str(path)).expanduser()
+    if given.is_absolute() or given.is_file():
+        return given
+    return MODULE_ROOT / given
+
+
+def replay_files() -> list:
+    """Files offered in the dashboard's Replay list, as paths relative to the
+    module folder: other modules' test outputs first, then our own examples."""
+    groups = (
+        (TEST_DATA_DIR / "m3", "Module 3 · camera"),
+        (TEST_DATA_DIR / "m2", "Module 2 · IMU"),
+        (TEST_DATA_DIR, "Test data"),
+        (EXAMPLES_DIR, "Examples"),
+    )
+    found = []
+    for folder, group in groups:
+        if not folder.is_dir():
+            continue
+        for item in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
+            if item.is_file() and item.suffix in REPLAY_SUFFIXES:
+                found.append({
+                    "path": item.relative_to(MODULE_ROOT).as_posix(),
+                    "name": item.stem.replace("_", " "),
+                    "group": group,
+                    "bytes": item.stat().st_size,
+                })
+    return found
+
 
 class ConfigError(ValueError):
     pass
@@ -111,7 +150,7 @@ class AppConfig:
         if self.source_mode == "replay":
             if not self.replay_path:
                 raise ConfigError("replay mode needs replay_path")
-            if not Path(self.replay_path).expanduser().is_file():
+            if not resolve_replay_path(self.replay_path).is_file():
                 raise ConfigError(f"replay file not found: {self.replay_path}")
             if self.replay_recorded_origin not in ("live", "synthetic"):
                 raise ConfigError("replay_recorded_origin must be live or synthetic")

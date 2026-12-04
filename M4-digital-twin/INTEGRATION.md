@@ -1,8 +1,9 @@
 # Digital Twin and Analytics - integration notes
 
-Working notes for the implementation that landed on 25 November 2026. Assumptions
-are recorded here so another module team can correct them instead of discovering
-them in a demo.
+Working notes for the implementation that landed on 25 November 2026, last
+reviewed on 4 December 2026. Assumptions are recorded here so another module team
+can correct them instead of discovering them in a demo. What we expect from each
+module is in `EXPECTATIONS.md`.
 
 ## 0. Two operating modes (decided 30 November 2026)
 
@@ -11,7 +12,7 @@ recording, or in a report.
 
 | | **Mock simulation** | **Live** |
 |---|---|---|
-| Base input | generated test waveform (11 to choose from) | whatever the producers measure |
+| Base input | sine, two tones, frequency sweep, random shaking, or one of three real earthquake records (İzmit 1999, Kahramanmaraş 2023, İstanbul 2025) | whatever the producers measure |
 | Stabilizer | simulated (gain 0.85 and 40 ms latency by default, adjustable) | the real Module 1 controller |
 | Faults | switched on by hand; injected at the producer-record level, so Digital Twin and Analytics handles them exactly as it would a real one | real ones only |
 | OFF/ON comparison | identical input, both states computed per frame and streamed live | two recorded trials; base input will differ, so transmissibility is the fair figure |
@@ -19,7 +20,8 @@ recording, or in a report.
 | Select with | default, or `--waveform …` | `--live --m3 HOST:PORT [--m1 …] [--m2 …]` |
 
 A third mode, **Replay**, plays a recorded file back with its original origin
-preserved.
+preserved. The dashboard offers the files in `test-data/` (M3's five camera test
+runs, M2's IMU capture) and `examples/` as a list.
 
 ### What is ready for Live mode today
 
@@ -28,9 +30,14 @@ preserved.
   producer. This is M3's proposal; it is not yet a group decision.
 - **M3 normalizer: ready.** It implements the record shape in M3's design
   document. Live M3 data flows end to end today (`tests/test_live.py`).
-- **M1 and M2: connected and logged raw, not interpreted.** Every record is kept
-  verbatim in the trial's `raw/` log and reported as "wire format not agreed".
-  Nothing is guessed. Writing these two normalizers is the next integration step.
+- **M2 normalizer: written, used in replay only.** `app/adapters/imu.py` reads the
+  format of `EXPECTATIONS.md` section 3 (single records and `samples` batches,
+  status and events) and maps BASE, STAGE, FLOOR_2 and FLOOR_3 to the acceleration
+  channels. It plays M2's real capture today. It is deliberately not wired into live
+  mode until M2 runs all four sensors with the agreed IDs.
+- **M1 and M2 in live mode: connected and logged raw, not interpreted.** Every
+  record is kept verbatim in the trial's `raw/` log and reported as "wire format not
+  agreed". Nothing is guessed. The M1 normalizer waits for M1's format.
 - Clock: no map is assumed for live producers, so every live stream is
   unsynchronized until one is approved, and stays out of cross-source analysis.
 - Control mode reads `UNKNOWN` in Live until an agreed M1 status record exists.
@@ -39,7 +46,8 @@ preserved.
 
 ### What Live mode still needs from the group
 
-1. M1 and M2 wire formats (field names, units, frames, status codes).
+1. M1's wire format (field names, units, frames, status codes). M2 follows
+   `EXPECTATIONS.md` section 3; its sensor IDs still have to be the agreed ones.
 2. Transport per producer, with hosts and ports. The defaults in `config.py`
    (5001-5003 on localhost) are placeholders.
 3. An approved clock mapping.
@@ -57,7 +65,7 @@ preserved.
 | Fault handling: marker loss, reference loss, IMU dropout, IMU saturation, duplicates, out-of-order frames, unmapped clock | **verified** by the independent suite, 56 checks |
 | OFF/ON comparison arithmetic and comparability warnings | **verified** by tests |
 | Any physical measurement, sensor accuracy, latency or response | **not claimed** - no producer is connected |
-| M1/M2/M3 live adapters | M3 **built and tested**; M1/M2 logged raw until wire formats are agreed |
+| M1/M2/M3 live adapters | M3 **built and tested**, and it reads all five of M3's real test outputs with no rejected record; M2 reader **built and tested** against M2's real capture, used in replay; M1 logged raw until its wire format is agreed |
 | Measured rate, jitter, latency percentiles (V19) | **not measured** |
 
 ## 2. Assumptions this implementation makes
@@ -67,12 +75,12 @@ a correction is a small change.
 
 | Assumption | Where | Correct it by |
 |---|---|---|
-| M3 record shape matches its PDF: `type/schema_version/source/trial_id/frame_id/t_ms/timing_basis/status/markers[]/events[]`, markers BASE/FLOOR_1/FLOOR_2/FLOOR_3 with `x_mm`, `confidence`, `valid`, `reason` | `app/adapters/cv.py` | confirming the final field names with M3 |
+| M3 record shape matches its PDF: `type/schema_version/source/trial_id/frame_id/t_ms/timing_basis/status/markers[]/events[]`, markers BASE/FLOOR_1/FLOOR_2/FLOOR_3 with `x_mm`, `confidence`, `valid`, `reason` | `app/adapters/cv.py` | confirmed by M3's real outputs (which add `video_frame` and `source_t_ms`, both accepted) |
 | M3 X is relative to the fixed support and trial zero; reference frame label `fixed_support_trial_zero` | `app/adapters/cv.py` | confirming the zeroing procedure with M3 |
 | `status=reference_lost` invalidates every CV displacement | `app/adapters/cv.py` | confirming M3's module-state semantics |
 | M1 exposes a relative stage position (`base_relative`) plus control state and limit flags | `app/adapters/synthetic.py` | M1 publishing its actual telemetry fields |
-| `xs = xb + xr` is only derived when both are valid and on one approved clock map; it is labelled derived in the view | `app/web/app.js` | agreeing whether M1 or M3 owns the stage absolute position |
-| Mock simulation puts one X accelerometer (`m/s²`) on every layer - base, stage, floors 1-3 - on one board with one clock; live mode uses whatever M2 reports | `app/adapters/synthetic.py` | M2 confirming which IMUs are physically installed and where (proposal: base, stage, floor 1, roof; see `EXPECTATIONS.md`) |
+| Floor 1 is rigidly fixed to the stage, so they are one layer ("stage / floor 1"); M3's FLOOR_1 marker is the stage's absolute position. `xs = xb + xr` from M1 is only derived when both are valid and on one approved clock map, and is labelled derived | `app/web/app.js`, `app/adapters/synthetic.py` | decided by the group (the model is built this way); M1's relative position stays welcome as a second view |
+| Four X accelerometers (`m/s²`), BASE, STAGE (the stage / floor 1 layer), FLOOR_2 and FLOOR_3 (roof), on one board with one clock; mock simulation generates the same four | `app/adapters/imu.py`, `app/adapters/synthetic.py` | agreed with M2 (`EXPECTATIONS.md` section 3); M2's first capture still used `FLOOR_1` instead of `FLOOR_2` |
 | Positive X means the same physical direction for every source | whole pipeline | a group-level sign convention, checked on hardware |
 | Stale after 750 ms, max analysis gap 250 ms, minimum coverage 0.6 | `app/config.py` | pilot runs on the real rates; none of these is a measured value |
 
@@ -154,7 +162,8 @@ Found while auditing; none of these were changed, since Digital Twin and Analyti
    `shared/README.md` is a single newline, so the stated single source of truth
    does not exist yet.
 3. `data/`, `shared/`, `tests/`, `reports/` and `docs/README.md` are 1-byte
-   placeholders; `M3-computer-vision/` holds only `.gitkeep`.
+   placeholders. `M1-hardware/` and `M2-sensing/` hold only a README (checked on
+   4 December); `M3-computer-vision/` holds M3's tracker and results.
 4. `Data_Interfaces.md` says no M2 software design has been uploaded. M2's PDF
    landed in commit `966b7c9` on 5 November, one commit after the stated
    baseline `a2a6a16`, and `docs/Strata_Input_Output.pdf` landed on 14 November.
@@ -162,6 +171,6 @@ Found while auditing; none of these were changed, since Digital Twin and Analyti
 5. `tools/replay.py` rejects a decreasing timestamp, so it cannot feed the
    out-of-order case that verification item V06 requires. That case is covered
    by `tests/test_pipeline.py` instead.
-6. Almost every commit is a GitHub web-UI "Add files via upload" on a single
-   `STRATA` branch, with no branch protection, CODEOWNERS or CI. The README's
-   rule that `shared/` changes go through review is not enforced by anything.
+6. Work goes onto a single `STRATA` branch, with no branch protection, CODEOWNERS
+   or CI. The README's rule that `shared/` changes go through review is not
+   enforced by anything. (M3 has started using pull requests.)

@@ -30,18 +30,30 @@ sol üstte sürekli "MOCK SIMULATION" etiketi durur, yani bu veriyi gerçek öl�
 mümkün değil.
 Hocaya modülü tek başına göstermek için bu mod kullanılır.
 
-**Live.** Veri gerçekten diğer modüllerden gelir. Şu an sadece M3 (kamera)
-okunabiliyor. M1 ve M2 bağlanabiliyor ama formatları belli olmadığı için gelen
-kayıtlar yorumlanmadan saklanıyor.
+**Live.** Veri gerçekten diğer modüllerden gelir. Şu an canlı olarak sadece M3
+(kamera) okunuyor. M1 ve M2 bağlanabiliyor ama gelen kayıtlar yorumlanmadan
+saklanıyor: M1'in formatı henüz belli değil, M2 okuyucusu ise şimdilik sadece M2
+dosyalarını oynatmak için kullanılıyor (canlı moda bilerek henüz bağlanmadı).
 
 ```sh
 python3 -m app --live --m3 127.0.0.1:5003
 ```
 
-**Replay.** Daha önce kaydedilmiş bir dosyayı tekrar oynatır.
+**Replay.** Daha önce kaydedilmiş bir dosyayı tekrar oynatır. Panelde **Data source →
+Replay (file)** seçin; altında bir **Replay file** listesi açılır. Listede:
+
+- **Module 3 · camera:** M3'ün beş test koşusu (durgun, bilinen hareket, hızlı
+  hareket, kat marker'ı kaybı, referans marker'ı kaybı),
+- **Module 2 · IMU:** M2'nin IMU kaydı,
+- **Examples:** bizim küçük sentetik örnek dosyalarımız.
+
+Bir dosyaya tıklayınca hemen yüklenir; oynatmak için Space'e basın. En alttaki
+**Other file (type a path)…** ile herhangi bir yol girilebilir. `test-data/` içine
+konan `.jsonl` ya da `.ndjson` dosyası sayfa yenilenince listede çıkar. Komut
+satırından:
 
 ```sh
-python3 -m app --replay examples/cv_mock.jsonl
+python3 -m app --replay test-data/m3/Hizli_Hareket.jsonl
 python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 ```
 
@@ -49,12 +61,16 @@ python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 
 Üst kısım:
 
-- Solda yapının önden görünüşü: masa, taban, stabilizör ve üç kat. Kutular ölçülen
-  konuma göre hareket eder. Hareket gözle görülsün diye büyütülmüştür, ölçek başlıkta
-  yazar. Verisi olmayan kat kesikli çizilir ve üstünde "NO DATA" yazar.
+- Solda yapının önden görünüşü: masa, taban, stage / kat 1 katmanı, kat 2 ve çatı.
+  Kat 1 stage'e sabit olduğu için ikisi tek katman olarak çizilir: üst üste iki
+  dikdörtgen, kat 1 daha geniş olan stage'in üstünde. Kutular ölçülen konuma göre
+  hareket eder. Hareket gözle görülsün diye büyütülmüştür, ölçek başlıkta yazar.
+  Verisi olmayan katman kesikli çizilir ve üstünde "NO DATA" (ilk örnekten önce
+  "WAITING") yazar.
 - Ortada yer değiştirme grafiği (mm) ve ivme grafiği (m/s²). Son 20 saniyeyi gösterir.
   Veri kesilen yerde çizgi de kesilir, arası doldurulmaz. Mock modda her katmanın
-  (taban, stage, kat 1-3) bir ivme kanalı var. Bir renk iki grafikte de aynı katmanı
+  bir ivme kanalı var: taban, stage / kat 1 (kat 1 stage'e sabit, tek katman),
+  kat 2 ve çatı. Bir renk iki grafikte de aynı katmanı
   gösterir.
 - Grafiklerin altındaki kanal adlarının yanında küçük kutular var. Kutuyu kaldırınca o
   kanal grafikten çıkar, veri yine de kaydedilir. Seçim tarayıcıda hatırlanır. Sunum
@@ -64,11 +80,20 @@ python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 Alt kısım, "Stabilizer OFF vs ON" (sadece mock modda):
 
 - Aynı taban hareketi iki kez hesaplanır, biri stabilizör kapalı, biri açık. Yan yana
-  iki küçük model ve çatı hareketinin grafiği gösterilir.
-- Büyük yüzde, son birkaç saniyede çatı hareketinin ne kadar azaldığını gösterir.
-  Altındaki tablo aynı hesabı her kat için verir.
-- "formula predicts" satırı ölçüm değil, kontrolcünün ayarlarından hesaplanan teorik
-  değerdir. Veriyle uyuşuyorsa "data agrees" yazar.
+  iki küçük model ve bir OFF/ON grafiği gösterilir. Grafik varsayılan olarak çatıyı
+  gösterir; başka bir katman (kat 2, stage / kat 1) sağdaki **OFF vs ON details**
+  kartından seçilir.
+- Büyük yüzde, son birkaç saniyede çatı hareketinin (RMS) ne kadar azaldığını
+  gösterir. Yanındaki tablo her kat için OFF ve ON RMS değerlerini son birkaç saniye
+  (now) ve bütün koşu (run) için verir; altında stabilizör kapalı ve açıkken
+  iletkenlik (transmissibility, çatı ÷ taban) yazar.
+- **Reduction over time** grafiği her kat için bir çizgi çizer (çatı düz, kat 2
+  kesikli, stage / kat 1 noktalı). Lejanttaki bir ada tıklayınca o çizgi gizlenir ya
+  da geri gelir.
+- Kesikli **ideal reduction** çizgisi ölçüm değil; kontrolcünün ayarlarından (kazanç
+  ve gecikme) formülle hesaplanan değerdir ve yalnızca sinüs girdide çizilir.
+  Ayrıntılar kartı bunu sayı olarak gösterir; simülasyon uyuyorsa "✓ data agrees"
+  yazar.
 - Bu bölüm canlı veriye bağlıdır. Akış durursa veya duraklatılırsa o da durur ve
   başlıkta nedeni yazar.
 
@@ -112,22 +137,36 @@ biri açık (ON). Kayıtlar `records/` klasöründe, her biri kendi klasöründe
   ekran gösterilebilsin diye var. Her yerde mock olarak işaretli. Yeniden üretmek için:
   `python3 tools/make_example_record.py`.
 
+## Mock modda dalga seçenekleri
+
+- **sine**, **multitone** (aynı anda iki frekans), **chirp** (frekans taraması),
+  **noise** (rastgele sarsıntı)
+- Üç gerçek deprem kaydı: **İzmit 1999**, **Kahramanmaraş 2023** (Pazarcık
+  istasyonu) ve **İstanbul 2025** (Silivri istasyonu). Her biri en büyük yer
+  değiştirmesi Amplitude'a eşit olacak şekilde ölçeklenir; baştan oynatmak için R'ye
+  basın. Kaynaklar ve işleme yöntemi README'de.
+
+Gerçek bir kayıt aynı genlikteki sinüsten daha yumuşak görünür: en büyük yer
+değiştirmesi tek kısa bir atımdır, kaydın çoğu onun epey altındadır.
+
 ## Komut satırı örnekleri
 
 ```sh
-python3 -m app --waveform square --frequency 0.4
+python3 -m app --waveform maras2023 --amplitude 10
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
 python3 -m app --control off --amplitude 14
 python3 -m app --records-root ~/Desktop/kayitlar
 python3 -m app --autostart          # Space beklemeden hemen başlat
 ```
 
-Dalga seçenekleri: zero, constant, sine, square, triangle, sawtooth, multitone, chirp,
-step, impulse, noise.
+Komut satırındaki dalga adları: `sine`, `multitone`, `chirp`, `noise`, `izmit1999`,
+`maras2023`, `istanbul2025`. Doğrulama senaryoları kendi formülle bilinen test sinyallerini
+(hareketsiz, sabit, kare, üçgen, testere, basamak, kısa darbe) kullanmaya devam eder;
+bunlar mock girdisi olarak sunulmaz.
 
 ## Testler
 
-Birim testleri (156 test):
+Birim testleri (165 test):
 
 ```sh
 python3 -m unittest discover -s tests -t .
@@ -149,14 +188,18 @@ sonucun gerçekten doğru olduğu kontrol edilebiliyor.
 
 ```text
 app/            uygulamanın kendisi (sunucu, veri hattı, hesaplar, arayüz)
-app/adapters/   veri kaynakları: simülasyon, replay, canlı bağlantı, M3 okuyucu
+app/adapters/   veri kaynakları: simülasyon, replay, canlı bağlantı, M3 ve M2 okuyucuları
+app/data/       üç deprem kaydı
 app/web/        tarayıcı arayüzü
-contracts/      veri formatları ve M2'ye gönderilen talimat
+contracts/      iç veri formatları (JSON şemaları)
 examples/       örnek kayıt dosyaları
+test-data/      diğer modüllerin gerçek test çıktıları (Replay'de sunulur)
+screenshots/    sunum için panel ekran görüntüleri
 records/        OFF/ON kayıtları (git'te sadece mock örnek paylaşılır)
 tests/          birim testleri
 tools/          test paketi, örnek dosya üretici, eski replay aracı
 verification/   son test raporu
+EXPECTATIONS.tr.md  M1, M2 ve M3'ten beklentilerimiz ve koordinasyon planı
 INTEGRATION.md  diğer modüllerle ilgili varsayımlar ve açık kararlar (İngilizce)
 ```
 

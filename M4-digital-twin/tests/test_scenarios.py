@@ -91,7 +91,7 @@ class FaultTests(unittest.TestCase):
 class ConfigSwitchTests(unittest.TestCase):
     def test_live_switches_build_a_matching_plan(self):
         from app.config import AppConfig
-        config = AppConfig(simulated_waveform="square", fault_marker_loss=True,
+        config = AppConfig(simulated_waveform="chirp", fault_marker_loss=True,
                            fault_imu_dropout=True, fault_unmapped_imu_clock=True).validate()
         plan = config.build_faults()
         self.assertTrue(plan.marker_loss)
@@ -100,7 +100,7 @@ class ConfigSwitchTests(unittest.TestCase):
         self.assertIsNone(plan.repeat_every_ms, "a live fault holds; it does not blink")
         self.assertTrue(plan.marker_lost("FLOOR_3", 0.0))
         self.assertTrue(plan.marker_lost("FLOOR_3", 3_600_000.0))
-        self.assertEqual(config.build_waveform().name, "square")
+        self.assertEqual(config.build_waveform().name, "chirp")
         self.assertNotIn("imu_sim", config.clock_sources())
         self.assertIsNone(config.clock_registry().for_source("imu_sim"))
 

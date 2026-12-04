@@ -93,6 +93,9 @@ class Waveform:
             return a if self.event_time_s <= t_s < self.event_time_s + self.pulse_width_s else 0.0
         if kind == "noise":
             return a * _band_limited_noise(self.seed, t_s)
+        if kind in REAL_RECORDS:
+            rec = _record(kind)
+            return a * _record_at(rec, "disp_mm", t_s) / rec["peak_mm"]
         raise ValueError(f"unknown waveform {kind!r}")
 
     def acceleration_m_s2(self, t_s: float) -> float:
@@ -114,6 +117,12 @@ class Waveform:
                 w = TWO_PI * freq
                 total += -(amp / 1000.0) * w * w * math.sin(w * t_s)
             return total
+        if self.name in REAL_RECORDS:
+            # The recording's own acceleration, scaled by the same factor as
+            # its displacement (differentiating interpolated samples would
+            # only produce noise).
+            rec = _record(self.name)
+            return self.amplitude_mm * _record_at(rec, "acc_ms2", t_s) / rec["peak_mm"]
         h = 0.001
         second = (self.value_mm(t_s + h) - 2.0 * self.value_mm(t_s) + self.value_mm(t_s - h)) / (h * h)
         return second / 1000.0
@@ -125,7 +134,8 @@ class Waveform:
             return 0.0
         if self.name == "constant":
             return abs(self.level_mm)
-        if self.name in ("sine", "square", "triangle", "sawtooth", "chirp", "step", "impulse"):
+        if self.name in ("sine", "square", "triangle", "sawtooth", "chirp", "step", "impulse") \
+                or self.name in REAL_RECORDS:
             return abs(self.amplitude_mm)
         if self.name == "multitone":
             return None            # depends on phase alignment within the window
@@ -188,6 +198,9 @@ class Waveform:
         "step": "step",
         "impulse": "short pulse",
         "noise": "random shaking (0.2-2 Hz)",
+        "izmit1999": "İzmit 1999 earthquake (real record)",
+        "maras2023": "Kahramanmaraş 2023 earthquake (real record)",
+        "istanbul2025": "İstanbul 2025 earthquake (real record)",
     }
 
     @property
@@ -218,7 +231,60 @@ class Waveform:
             return f"{self.name} {self.amplitude_mm:g}mm at {self.event_time_s:g}s"
         if self.name == "noise":
             return f"noise {self.amplitude_mm:g}mm (seed {self.seed})"
+        if self.name in REAL_RECORDS:
+            return f"{REAL_RECORDS[self.name]['short']}, peak {self.amplitude_mm:g}mm"
         return f"{self.name} {self.amplitude_mm:g}mm @ {self.frequency_hz:g}Hz"
+
+
+# Real ground motion. Each file holds processed ground displacement (cm) and
+# acceleration (g) of one recorded horizontal component. Displacement and
+# acceleration are scaled by one factor so the peak displacement equals the
+# chosen amplitude; shape and timing are the recording's own.
+REAL_RECORDS = {
+    "izmit1999": {
+        "file": "izmit1999_izt090.csv",
+        "short": "Izmit 1999 (IZT 90°)",
+    },
+    "maras2023": {
+        "file": "maras2023_khmn_n.csv",
+        "short": "Kahramanmaras 2023 (KHMN N-S)",
+    },
+    "istanbul2025": {
+        "file": "istanbul2025_silv_e.csv",
+        "short": "Istanbul 2025 (SILV E-W)",
+    },
+}
+_RECORDS: dict = {}
+
+
+def _record(name: str) -> dict:
+    if name not in _RECORDS:
+        import os
+        path = os.path.join(os.path.dirname(__file__), "data", REAL_RECORDS[name]["file"])
+        t, disp_mm, acc_ms2 = [], [], []
+        with open(path, encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip() or line.startswith("#") or line.startswith("t_s"):
+                    continue
+                a, b, c = line.split(",")
+                t.append(float(a)); disp_mm.append(float(b) * 10.0); acc_ms2.append(float(c) * 9.80665)
+        _RECORDS[name] = dict(dt=t[1] - t[0], disp_mm=disp_mm, acc_ms2=acc_ms2,
+                              peak_mm=max(abs(v) for v in disp_mm), seconds=t[-1])
+    return _RECORDS[name]
+
+
+def record_seconds(name: str) -> float:
+    return _record(name)["seconds"]
+
+
+def _record_at(rec: dict, series: str, t_s: float) -> float:
+    values = rec[series]
+    if t_s <= 0.0 or t_s >= rec["seconds"]:
+        return 0.0
+    x = t_s / rec["dt"]
+    i = int(x)
+    frac = x - i
+    return values[i] * (1.0 - frac) + values[min(i + 1, len(values) - 1)] * frac
 
 
 _NOISE_CACHE: dict = {}
@@ -261,39 +327,63 @@ def _deterministic_noise(seed: int, t_s: float) -> float:
     return (key / 0xFFFFFFFF) * 2.0 - 1.0
 
 
+# The waveforms offered in the dashboard and on the command line.
 CATALOG = {
-    "zero": Waveform(name="zero", amplitude_mm=0.0,
-                     description="No base motion. Checks that a valid 0.0 is a measurement, not missing data."),
-    "constant": Waveform(name="constant", level_mm=5.0,
-                         description="Static offset. Peak and RMS must both equal the offset."),
     "sine": Waveform(name="sine", amplitude_mm=10.0, frequency_hz=1.0,
                      description="Single frequency. The reference case: RMS = A/sqrt(2)."),
-    "square": Waveform(name="square", amplitude_mm=8.0, frequency_hz=0.5,
-                       description="Hard reversals. RMS = A; stresses the IMU channel with large accelerations."),
-    "triangle": Waveform(name="triangle", amplitude_mm=9.0, frequency_hz=0.8,
-                         description="Linear ramps. RMS = A/sqrt(3)."),
-    "sawtooth": Waveform(name="sawtooth", amplitude_mm=9.0, frequency_hz=0.8,
-                         description="Ramp with one discontinuity per cycle. RMS = A/sqrt(3)."),
     "multitone": Waveform(name="multitone", components=((6.0, 0.5), (4.0, 1.3)),
                           amplitude_mm=10.0, frequency_hz=0.5,
                           description="Two frequencies at once. RMS = sqrt(sum(Ai^2)/2)."),
     "chirp": Waveform(name="chirp", amplitude_mm=10.0, frequency_hz=0.2,
                       frequency_end_hz=2.5, sweep_seconds=20.0,
                       description="Frequency sweep. Shows how the view and charts behave across a band."),
+    "noise": Waveform(name="noise", amplitude_mm=10.0, seed=20261204,
+                      description="Random-looking motion in the 0.2-2 Hz band of hand shaking. "
+                                  "Reproducible across runs."),
+    "izmit1999": Waveform(name="izmit1999", amplitude_mm=10.0,
+                          description="Real ground motion of the 17 August 1999 Izmit earthquake, "
+                                      "Izmit station, 90° component (PEER NGA-West2 RSN1165). "
+                                      "Scaled so its largest displacement equals Amplitude; timing "
+                                      "is the recording's own: 30 s, strongest from 3 s to 16 s. "
+                                      "Press R to play it again."),
+    "maras2023": Waveform(name="maras2023", amplitude_mm=10.0,
+                          description="Real ground motion of the 6 February 2023 Kahramanmaras "
+                                      "(Pazarcik) Mw 7.8 earthquake, Kandilli station KHMN in "
+                                      "Pazarcik, north-south component (network KO). Scaled so its "
+                                      "largest displacement equals Amplitude; timing is the "
+                                      "recording's own. Press R to play it again."),
+    "istanbul2025": Waveform(name="istanbul2025", amplitude_mm=10.0,
+                             description="Real ground motion of the 23 April 2025 Istanbul "
+                                         "(off Silivri) Mw 6.2 earthquake, Kandilli station SILV "
+                                         "in Silivri, east-west component (network KO). Scaled so "
+                                         "its largest displacement equals Amplitude; timing is "
+                                         "the recording's own. Press R to play it again."),
+}
+
+# Closed-form signals kept only for verifying the metrics (tests and
+# verification scenarios). They are not offered as mock inputs.
+TEST_SIGNALS = {
+    "zero": Waveform(name="zero", amplitude_mm=0.0,
+                     description="No base motion. Checks that a valid 0.0 is a measurement, not missing data."),
+    "constant": Waveform(name="constant", level_mm=5.0,
+                         description="Static offset. Peak and RMS must both equal the offset."),
+    "square": Waveform(name="square", amplitude_mm=8.0, frequency_hz=0.5,
+                       description="Hard reversals. RMS = A; stresses the IMU channel with large accelerations."),
+    "triangle": Waveform(name="triangle", amplitude_mm=9.0, frequency_hz=0.8,
+                         description="Linear ramps. RMS = A/sqrt(3)."),
+    "sawtooth": Waveform(name="sawtooth", amplitude_mm=9.0, frequency_hz=0.8,
+                         description="Ramp with one discontinuity per cycle. RMS = A/sqrt(3)."),
     "step": Waveform(name="step", amplitude_mm=10.0, event_time_s=5.0,
                      description="Sudden offset. Checks transient handling and chart continuity."),
     "impulse": Waveform(name="impulse", amplitude_mm=12.0, event_time_s=5.0, pulse_width_s=0.2,
                         description="Short pulse. Peak must be caught even though RMS stays small."),
-    "noise": Waveform(name="noise", amplitude_mm=10.0, seed=20261204,
-                      description="Random-looking motion in the 0.2-2 Hz band of hand shaking. "
-                                  "Reproducible across runs."),
 }
 
 
 def get(name: str, **overrides) -> Waveform:
-    if name not in CATALOG:
-        raise ValueError(f"unknown waveform {name!r}; available: {', '.join(sorted(CATALOG))}")
-    base = CATALOG[name]
+    base = CATALOG.get(name) or TEST_SIGNALS.get(name)
+    if base is None:
+        raise ValueError(f"unknown waveform {name!r}; available: {', '.join(CATALOG)}")
     return Waveform(**{**base.__dict__, **overrides}) if overrides else base
 
 

@@ -2,7 +2,7 @@
 
 Türkçe: [EXPECTATIONS.tr.md](EXPECTATIONS.tr.md)
 
-Last updated 3 December 2026. This is a proposal, not a final contract. Field names
+Last updated 4 December 2026. This is a proposal, not a final contract. Field names
 can change if a module has a good reason; tell us and we adapt our side.
 
 Digital Twin and Analytics only **reads** data. It shows the structure live,
@@ -126,7 +126,8 @@ stabilizer is switched, and `limit_reached` / `fault` events when they happen.
 - [ ] Is the shaking a fixed program (which ones: sine, sweep, recorded quake)?
       Can the same program be repeated exactly for the OFF and ON runs?
 - [ ] Can M1 send the status record and the two shaking events above?
-- [ ] Who measures the absolute stage position: M1, or the camera with a marker?
+- [x] Absolute stage position: the camera's `FLOOR_1` marker (floor 1 is fixed to
+      the stage). `stage_relative_x_mm` from M1 is still welcome as a second view.
 - [ ] Stage travel limit (mm) and the controller's update rate
 - [ ] A 30-second sample file with one OFF and one ON stretch
 
@@ -139,14 +140,20 @@ as OFF) and the input of a run as "set by Module 1, not reported".
 
 ### 3.1 Sensors and placement
 
-Four X-axis accelerometers. Floor 2 has none on purpose: the camera covers it.
+Four X-axis accelerometers, one on every layer that moves on its own. In the
+model **floor 1 is fixed to the stabilizer stage**, so they are one layer,
+"stage / floor 1", and one sensor covers both.
 
 | `id` | Mounted on | Why |
 |---|---|---|
 | `BASE` | lower shaking base | the input; every result is compared against it |
-| `STAGE` | stabilizer stage the building stands on | what the building actually receives; separates the stabilizer from the structure |
-| `FLOOR_1` | first floor | the first storey takes the largest drift |
+| `STAGE` | stage / floor 1 (one rigid layer) | what the building actually receives; separates the stabilizer from the structure |
+| `FLOOR_2` | second floor | the middle of the structure |
 | `FLOOR_3` | roof | the main result |
+
+No separate `FLOOR_1` sensor: it would measure the same thing as `STAGE`. Once,
+with both fitted, a short check that the two signals agree within noise proves
+the stage and floor 1 really move as one.
 
 All four point **+X the same way** (push the structure gently toward +X: all four
 spike with the same sign), are fixed rigidly at the centre of their layer with no
@@ -169,7 +176,7 @@ rubber or play, and ideally are the same model with the same settings.
  "sensors":[
    {"id":"BASE",    "ax_m_s2": 0.412, "valid":true,  "reason":"ok"},
    {"id":"STAGE",   "ax_m_s2":-0.051, "valid":true,  "reason":"ok"},
-   {"id":"FLOOR_1", "ax_m_s2": 0.087, "valid":true,  "reason":"ok"},
+   {"id":"FLOOR_2", "ax_m_s2": 0.087, "valid":true,  "reason":"ok"},
    {"id":"FLOOR_3", "ax_m_s2": null,  "valid":false, "reason":"saturated"}]}
 ```
 
@@ -189,7 +196,7 @@ On connect and every 2 seconds:
 ```json
 {"type":"status","schema_version":1,"source":"m2_imu","t_ms":183421.0,
  "state":"ok","sample_rate_hz":200,"full_scale_g":4,
- "gravity_removed":true,"bias_m_s2":{"BASE":0.031,"STAGE":-0.012,"FLOOR_1":0.004,"FLOOR_3":0.019},
+ "gravity_removed":true,"bias_m_s2":{"BASE":0.031,"STAGE":-0.012,"FLOOR_2":0.004,"FLOOR_3":0.019},
  "x_axis":"+X points toward the camera","filters":"none",
  "clock":"device_monotonic, single board","dropped_lines":0,"firmware":"m2-0.1.0"}
 ```
@@ -198,7 +205,7 @@ On connect and every 2 seconds:
 built-in bandwidth, or says `"none"`. Events (only on change): `sensor_lost`,
 `sensor_recovered`, `saturation_start`, `saturation_end`, `clock_reset`,
 `config_changed`, e.g.
-`{"type":"event","schema_version":1,"source":"m2_imu","t_ms":183500.2,"kind":"sensor_lost","sensor_id":"FLOOR_1","reason":"I2C read timeout"}`.
+`{"type":"event","schema_version":1,"source":"m2_imu","t_ms":183500.2,"kind":"sensor_lost","sensor_id":"FLOOR_2","reason":"I2C read timeout"}`.
 
 Not allowed: sending `0` or a repeated value for a missing reading; timestamping
 at send time or with wall-clock time; resetting `sequence`/`t_ms` without a
@@ -213,7 +220,7 @@ install). It reads 5 seconds and checks the rules above:
 ```python
 import json, socket, sys, time
 HOST, PORT, SECONDS = "127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 5002, 5
-IDS = {"BASE", "STAGE", "FLOOR_1", "FLOOR_3"}
+IDS = {"BASE", "STAGE", "FLOOR_2", "FLOOR_3"}
 s = socket.create_connection((HOST, PORT), timeout=3); f = s.makefile("r", encoding="utf-8")
 end, errors, meas, status, last_seq, last_t = time.time() + SECONDS, [], 0, 0, None, None
 def err(m):
@@ -251,12 +258,22 @@ By hand on the hardware: all four near 0 m/s² at rest; one base tap spikes on
 `BASE` first and then the others; unplugging one sensor makes it `null` and sends
 `sensor_lost` while the others keep going.
 
-### 3.6 Open with M2
+### 3.6 What we received and what is still open
 
-- [ ] Any part of this section that does not fit the hardware?
-- [ ] +X checked on the hardware
-- [ ] Sample rate, range and filter actually used
-- [ ] A 30-second sample file including one sync tap
+M2's first capture (`test-data/m2/imu_capture.ndjson`, 18.6 s) follows this section:
+measurement and status records, 100 Hz, ±4 g, gravity removed, the MPU-6500's 92 Hz
+built-in low-pass declared in `filters`, one board and one clock. Our reader plays it
+back in the dashboard (Replay → Module 2 · IMU). Only `BASE` was connected; it read
+`not_calibrated` for the first second, then `ok`. That capture used the IDs `BASE`,
+`STAGE`, `FLOOR_1`, `FLOOR_3`; the agreed set is `BASE`, `STAGE`, `FLOOR_2`, `FLOOR_3`
+(no separate `FLOOR_1`, see 3.1), and M2 has been told.
+
+- [x] Record format, rate, range and filter
+- [ ] The four sensors connected, with the agreed IDs
+- [ ] +X checked on the hardware (the capture says `"x_axis":"not yet defined"`)
+- [ ] Live sending on port 5002 (our reader is ready; we wire it into live mode
+      once the four sensors run)
+- [ ] A 30-second capture with all four sensors and one sync tap
 
 ---
 
@@ -274,17 +291,38 @@ it. One record per camera frame, port **5003**:
 ```
 
 - Markers: **BASE, FLOOR_1, FLOOR_2, FLOOR_3**, signed X displacement in mm.
+- Floor 1 is fixed to the stage, so the `FLOOR_1` marker (ID 21) is the position
+  of the "stage / floor 1" layer. It gives the absolute stage position; no extra
+  marker is needed.
 - A marker that is not seen is `valid:false` with a reason; it is not dropped.
 - `reference_lost` makes every value in that frame invalid (we treat it that
   way today; please confirm).
 
+What we received: five test runs from video (`M3-computer-vision/results/`, copied
+to `test-data/m3/` and playable from Replay → Module 3 · camera): at rest, known
+motion, fast motion, floor marker lost, reference marker lost. All five are read by
+our reader with no rejected record. Findings:
+
+- 30 frames per second; `t_ms` counts from the start of the video
+  (`"timing_basis":"video_timestamps"`), so the camera's time has to be matched to the
+  other modules (sync tap or same computer, section 1.3).
+- In the fast-motion run most of the travel happens while markers are invalid
+  (motion blur), so fast shaking is poorly measured. Shorter exposure or more light
+  would help.
+- Events inside the measurement records (`{"type":"marker_lost","id":10,...}`)
+  follow M3's proposal and our reader turns them into dashboard events. The
+  separate `events.jsonl` holds the same events; we do not need it.
+- No live sending yet: M3's README lists the TCP link to Module 4 as not done.
+
 Open with M3:
 
-- [ ] Is the format in the proposal final?
+- [x] Record format: the proposal's format, read as is
+- [x] Frame rate: 30 fps (from video)
+- [ ] Live sending on port 5003
 - [ ] How the zero point is taken: at the start of each trial or against a fixed
       reference?
-- [ ] Real frame rate and delay
-- [ ] A short recording from the real camera
+- [ ] Delay from frame capture to the record being sent
+- [ ] Motion blur at fast shaking
 
 ---
 
@@ -293,7 +331,7 @@ Open with M3:
 - [ ] Clock matching: same computer, sync tap or time query (section 1.3)
 - [ ] +X physical direction, written down and marked on the setup
 - [ ] Ports and host addresses for the demo laptop
-- [ ] Who owns the absolute stage position (M1 or M3)
+- [x] Absolute stage position: M3's `FLOOR_1` marker, since floor 1 is fixed to the stage
 - [ ] The shaking programs used for the OFF/ON trials
 
 ## 6. What already works on our side
@@ -301,11 +339,13 @@ Open with M3:
 So other modules know what they can test against today:
 
 - Mock simulation, replay and live mode in one local dashboard (`python3 -m app`)
-- Live M3 reader, tested; M1 and M2 connections open and logged raw until their
-  formats are agreed
+- Live M3 reader, tested; M1 and M2 connections open and logged raw
+- M2 reader for section 3's format, used in replay today, ready for live
+- The other modules' test outputs (`test-data/`) chosen from a list in Replay, so
+  each module can see its own data in the dashboard
 - Records: OFF and ON runs saved together under `records/`, played back,
   aligned at the shaking start, trimmed to the same length and compared with
   warnings
 - An example record made from the mock simulation (`records/example_mock`),
   marked as mock everywhere
-- 156 automatic tests and an independent verification report
+- 165 automatic tests and an independent verification report

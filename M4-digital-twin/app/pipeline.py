@@ -17,6 +17,7 @@ from typing import List, Optional
 from .adapters import JsonlReplayAdapter, SyntheticAdapter
 from .adapters.live import LiveAdapter
 from .buffers import BufferStore
+from .config import resolve_replay_path
 from .health import StreamHealth
 from .metrics import metrics_for_buffers
 from .model import Event
@@ -126,7 +127,8 @@ class Pipeline:
             return LiveAdapter(self.clocks, self.config.producer_specs())
         if self.config.source_mode == "replay":
             return JsonlReplayAdapter(
-                self.clocks, self.config.replay_path, speed=self.config.replay_speed,
+                self.clocks, str(resolve_replay_path(self.config.replay_path)),
+                speed=self.config.replay_speed,
                 recorded_origin=self.config.replay_recorded_origin,
                 playback=self.playback,
                 start_ms=self.config.replay_start_ms,

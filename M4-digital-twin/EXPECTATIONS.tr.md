@@ -2,7 +2,7 @@
 
 English: [EXPECTATIONS.md](EXPECTATIONS.md)
 
-Son güncelleme 3 Aralık 2026. Bu bir öneri, kesin sözleşme değil. Bir modülün
+Son güncelleme 4 Aralık 2026. Bu bir öneri, kesin sözleşme değil. Bir modülün
 haklı bir sebebi varsa alan adları değişebilir; bize haber verin, kendi
 tarafımızı uyarlarız.
 
@@ -128,7 +128,8 @@ gönderilmeli.
 - [ ] Sarsıntı sabit bir program mı (hangileri: sinüs, frekans taraması, kayıtlı
       deprem)? Aynı program OFF ve ON koşuları için birebir tekrarlanabiliyor mu?
 - [ ] M1 yukarıdaki durum kaydını ve iki sarsıntı olayını gönderebilir mi?
-- [ ] Stage'in mutlak konumunu kim ölçecek: M1 mi, marker ile kamera mı?
+- [x] Stage'in mutlak konumu: kameranın `FLOOR_1` marker'ı (kat 1 stage'e sabit).
+      M1'den `stage_relative_x_mm` gelirse ikinci bir görüş olarak yine faydalı.
 - [ ] Stage hareket sınırı (mm) ve kontrolcünün güncelleme hızı
 - [ ] Bir OFF ve bir ON bölümü içeren 30 saniyelik örnek dosya
 
@@ -142,14 +143,20 @@ olarak görünür.
 
 ### 3.1 Sensörler ve yerleşim
 
-X ekseninde dört ivmeölçer. 2. katta bilerek yok, orayı kamera görüyor.
+X ekseninde dört ivmeölçer, kendi başına hareket eden her katmanda bir tane.
+Makette **kat 1 stabilizatör platformuna (stage) sabit**, yani ikisi tek bir
+katman: "stage / floor 1". Bir sensör ikisini birden ölçer.
 
 | `id` | Takıldığı yer | Neden |
 |---|---|---|
 | `BASE` | alttaki sarsılan taban | girdi; her sonuç buna göre karşılaştırılır |
-| `STAGE` | binanın üzerinde durduğu stabilizatör platformu | binanın gerçekte aldığı hareket; stabilizatörü yapıdan ayırır |
-| `FLOOR_1` | birinci kat | en büyük kat ötelemesi ilk katta olur |
+| `STAGE` | stage / kat 1 (tek rijit katman) | binanın gerçekte aldığı hareket; stabilizatörü yapıdan ayırır |
+| `FLOOR_2` | ikinci kat | yapının ortası |
 | `FLOOR_3` | çatı | asıl sonuç |
+
+Ayrı bir `FLOOR_1` sensörü yok, çünkü `STAGE` ile aynı şeyi ölçerdi. Bir kez
+ikisi birden takılıp kısa bir test yapılırsa ve iki sinyal gürültü seviyesinde
+aynı çıkarsa, stage ile kat 1'in gerçekten tek parça hareket ettiği kanıtlanmış olur.
 
 Dördü de **+X için aynı yönü** gösterir (yapıyı hafifçe +X yönüne it: dördü de
 aynı işaretle sıçramalı), katmanlarının ortasına lastik ya da boşluk olmadan sıkı
@@ -172,7 +179,7 @@ sabitlenir, mümkünse aynı model ve aynı ayarlarla kullanılır.
  "sensors":[
    {"id":"BASE",    "ax_m_s2": 0.412, "valid":true,  "reason":"ok"},
    {"id":"STAGE",   "ax_m_s2":-0.051, "valid":true,  "reason":"ok"},
-   {"id":"FLOOR_1", "ax_m_s2": 0.087, "valid":true,  "reason":"ok"},
+   {"id":"FLOOR_2", "ax_m_s2": 0.087, "valid":true,  "reason":"ok"},
    {"id":"FLOOR_3", "ax_m_s2": null,  "valid":false, "reason":"saturated"}]}
 ```
 
@@ -192,7 +199,7 @@ Bağlanınca ve 2 saniyede bir:
 ```json
 {"type":"status","schema_version":1,"source":"m2_imu","t_ms":183421.0,
  "state":"ok","sample_rate_hz":200,"full_scale_g":4,
- "gravity_removed":true,"bias_m_s2":{"BASE":0.031,"STAGE":-0.012,"FLOOR_1":0.004,"FLOOR_3":0.019},
+ "gravity_removed":true,"bias_m_s2":{"BASE":0.031,"STAGE":-0.012,"FLOOR_2":0.004,"FLOOR_3":0.019},
  "x_axis":"+X points toward the camera","filters":"none",
  "clock":"device_monotonic, single board","dropped_lines":0,"firmware":"m2-0.1.0"}
 ```
@@ -201,7 +208,7 @@ Bağlanınca ve 2 saniyede bir:
 dahil) yazar ya da `"none"` der. Olaylar (sadece değişince): `sensor_lost`,
 `sensor_recovered`, `saturation_start`, `saturation_end`, `clock_reset`,
 `config_changed`. Örnek:
-`{"type":"event","schema_version":1,"source":"m2_imu","t_ms":183500.2,"kind":"sensor_lost","sensor_id":"FLOOR_1","reason":"I2C read timeout"}`.
+`{"type":"event","schema_version":1,"source":"m2_imu","t_ms":183500.2,"kind":"sensor_lost","sensor_id":"FLOOR_2","reason":"I2C read timeout"}`.
 
 Yasak olanlar: eksik okuma yerine `0` ya da tekrar eden değer göndermek; zaman
 damgasını gönderme anında ya da duvar saatiyle almak; `sequence`/`t_ms`'i
@@ -216,7 +223,7 @@ kurulum gerekmez). 5 saniye okuyup yukarıdaki kuralları kontrol eder:
 ```python
 import json, socket, sys, time
 HOST, PORT, SECONDS = "127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 5002, 5
-IDS = {"BASE", "STAGE", "FLOOR_1", "FLOOR_3"}
+IDS = {"BASE", "STAGE", "FLOOR_2", "FLOOR_3"}
 s = socket.create_connection((HOST, PORT), timeout=3); f = s.makefile("r", encoding="utf-8")
 end, errors, meas, status, last_seq, last_t = time.time() + SECONDS, [], 0, 0, None, None
 def err(m):
@@ -254,12 +261,22 @@ Donanım üzerinde elle: duruşta dördü de 0 m/s² civarında kalır; base'e b
 önce `BASE`'te, sonra diğerlerinde sıçrama yapar; bir sensörü çıkarınca o `null`
 olur ve `sensor_lost` gönderilir, diğerleri devam eder.
 
-### 3.6 M2 ile açık konular
+### 3.6 Gelenler ve açık kalanlar
 
-- [ ] Bu bölümün donanıma uymayan bir kısmı var mı?
-- [ ] +X yönü donanımda kontrol edildi mi?
-- [ ] Gerçekte kullanılan örnekleme hızı, ölçüm aralığı ve filtre
-- [ ] Bir senkron vuruşu içeren 30 saniyelik örnek dosya
+M2'nin ilk kaydı (`test-data/m2/imu_capture.ndjson`, 18,6 sn) bu bölüme uyuyor:
+ölçüm ve durum kayıtları, 100 Hz, ±4 g, yerçekimi çıkarılmış, MPU-6500'ün dahili 92 Hz
+alçak geçiren filtresi `filters` alanında belirtilmiş, tek kart ve tek saat.
+Okuyucumuz bu kaydı panelde oynatıyor (Replay → Module 2 · IMU). Yalnızca `BASE`
+bağlıydı; ilk saniye `not_calibrated`, sonra `ok` geldi. Kayıtta `BASE`, `STAGE`,
+`FLOOR_1`, `FLOOR_3` adları kullanılmış; anlaşılan set `BASE`, `STAGE`, `FLOOR_2`,
+`FLOOR_3` (ayrı bir `FLOOR_1` yok, bkz. 3.1) ve M2'ye bu söylendi.
+
+- [x] Kayıt formatı, örnekleme hızı, ölçüm aralığı ve filtre
+- [ ] Dört sensör bağlı ve anlaşılan adlarla
+- [ ] +X yönü donanımda kontrol edildi (kayıtta `"x_axis":"not yet defined"` yazıyor)
+- [ ] Port 5002'den canlı gönderim (okuyucumuz hazır; dört sensör çalışınca canlı
+      moda bağlıyoruz)
+- [ ] Dört sensörle, bir senkron vuruşu içeren 30 saniyelik kayıt
 
 ---
 
@@ -278,16 +295,37 @@ kamera karesi için bir kayıt, port **5003**:
 
 - Markerlar: **BASE, FLOOR_1, FLOOR_2, FLOOR_3**, mm cinsinden işaretli X yer
   değiştirmesi.
+- Kat 1 stage'e sabit olduğu için `FLOOR_1` marker'ı (ID 21) "stage / floor 1"
+  katmanının konumudur. Stage'in mutlak konumunu verir, ekstra marker gerekmez.
 - Görünmeyen marker atlanmaz, `valid:false` ve bir sebeple gönderilir.
 - `reference_lost` o karedeki bütün değerleri geçersiz yapar (bugün böyle
   davranıyoruz, lütfen onaylayın).
 
+Gelenler: videodan beş test koşusu (`M3-computer-vision/results/`, `test-data/m3/`
+klasörüne kopyalandı ve Replay → Module 3 · camera'dan oynatılabiliyor): durgun,
+bilinen hareket, hızlı hareket, kat marker'ı kaybı, referans marker'ı kaybı. Beşi de
+okuyucumuzda tek bir kayıt reddedilmeden okunuyor. Bulgular:
+
+- Saniyede 30 kare; `t_ms` videonun başından sayılıyor
+  (`"timing_basis":"video_timestamps"`), yani kameranın zamanının diğer modüllerle
+  eşleştirilmesi gerekiyor (senkron vuruşu ya da aynı bilgisayar, bölüm 1.3).
+- Hızlı hareket koşusunda hareketin büyük kısmı marker'lar geçersizken oluyor
+  (hareket bulanıklığı), yani hızlı sarsıntı iyi ölçülemiyor. Daha kısa pozlama ya
+  da daha fazla ışık işe yarar.
+- Ölçüm kayıtlarının içindeki olaylar (`{"type":"marker_lost","id":10,...}`) M3'ün
+  önerisine uyuyor ve okuyucumuz bunları panel olaylarına çeviriyor. Ayrı
+  `events.jsonl` dosyası aynı olayları tutuyor; bize gerekmiyor.
+- Henüz canlı gönderim yok: M3'ün README'si Modül 4'e TCP bağlantısını yapılmadı
+  olarak listeliyor.
+
 M3 ile açık konular:
 
-- [ ] Öneri dokümanındaki format kesin mi?
+- [x] Kayıt formatı: önerideki format, olduğu gibi okunuyor
+- [x] Kare hızı: 30 fps (videodan)
+- [ ] Port 5003'ten canlı gönderim
 - [ ] Sıfır noktası nasıl alınıyor: her deneme başında mı, sabit bir referansa göre mi?
-- [ ] Gerçek kare hızı ve gecikme
-- [ ] Gerçek kameradan kısa bir kayıt
+- [ ] Kare çekiminden kaydın gönderilmesine kadar geçen gecikme
+- [ ] Hızlı sarsıntıda hareket bulanıklığı
 
 ---
 
@@ -296,7 +334,7 @@ M3 ile açık konular:
 - [ ] Saat eşleme: aynı bilgisayar, senkron vuruşu ya da saat sorgusu (bölüm 1.3)
 - [ ] +X'in fiziksel yönü, yazılı olarak ve düzenek üzerinde işaretli
 - [ ] Demo laptopu için portlar ve host adresleri
-- [ ] Stage'in mutlak konumu kimde (M1 mi M3 mü)
+- [x] Stage'in mutlak konumu: kat 1 stage'e sabit olduğu için M3'ün `FLOOR_1` marker'ı
 - [ ] OFF/ON denemelerinde kullanılacak sarsıntı programları
 
 ## 6. Bizim tarafta şu an çalışanlar
@@ -304,11 +342,14 @@ M3 ile açık konular:
 Diğer modüller bugün neyle test edebileceğini bilsin diye:
 
 - Tek bir yerel dashboard'da mock simülasyon, replay ve live mod (`python3 -m app`)
-- Test edilmiş canlı M3 okuyucusu; M1 ve M2 bağlantıları açık, formatları
-  kararlaştırılana kadar ham olarak kaydediliyor
+- Test edilmiş canlı M3 okuyucusu; M1 ve M2 bağlantıları açık, ham olarak
+  kaydediliyor
+- Bölüm 3'teki formatı okuyan M2 okuyucusu; bugün replay'de kullanılıyor, canlıya hazır
+- Diğer modüllerin test çıktıları (`test-data/`) Replay'de listeden seçiliyor; her
+  modül kendi verisini panelde görebiliyor
 - Kayıtlar: OFF ve ON koşuları `records/` altında birlikte saklanıyor; oynatılıyor,
   sarsıntı başlangıcında hizalanıyor, aynı uzunluğa kesiliyor ve uyarılarla
   karşılaştırılıyor
 - Mock simülasyondan üretilmiş, her yerde mock olarak işaretli örnek bir kayıt
   (`records/example_mock`)
-- 156 otomatik test ve bağımsız bir doğrulama raporu
+- 165 otomatik test ve bağımsız bir doğrulama raporu

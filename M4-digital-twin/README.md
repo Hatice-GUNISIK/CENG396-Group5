@@ -3,10 +3,13 @@
 Türkçe: [README.tr.md](README.tr.md)
 
 **Owners:** Semih Çakır and Enes Taha Kılıç
-**Status (3 December 2026):** runnable local dashboard with three modes: mock
-simulation, replay and live. Live mode reads Module 3 today; Module 1 and Module 2
-formats are not agreed yet. OFF/ON records (two runs with the same shaking) can be
-recorded, played back and compared. No physical measurement is claimed anywhere.
+**Status (4 December 2026):** runnable local dashboard with three modes: mock
+simulation, replay and live. Live mode reads Module 3 today. Module 2's file format
+is read in replay (its live connection is deliberately not wired yet); Module 1's
+format is not agreed yet. The other modules' real test outputs can be replayed from
+a list in the dashboard. OFF/ON records (two runs with the same shaking) can be
+recorded, played back and compared. The mock simulation can shake the model with
+three real earthquake records. No physical measurement is claimed anywhere.
 
 Quick guides: [USAGE.md](USAGE.md) (how to run and use it),
 [EXPECTATIONS.md](EXPECTATIONS.md) (what we need from M1, M2 and M3 and how we plan
@@ -37,8 +40,10 @@ python3 -m app
 
 ```sh
 python3 -m app --control off --amplitude 14        # mock M1 reports control OFF
-python3 -m app --waveform square --frequency 0.4   # a different test input
+python3 -m app --waveform maras2023 --amplitude 10  # a real earthquake record
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
+python3 -m app --replay test-data/m3/Hizli_Hareket.jsonl  # M3's real test output
+python3 -m app --replay test-data/m2/imu_capture.ndjson   # M2's real IMU capture
 python3 -m app --replay examples/cv_mock.jsonl     # replay the M3-shaped fixture
 python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 python3 -m app --port 9000 --records-root ~/strata-records --verbose
@@ -48,7 +53,9 @@ python3 -m app --live --m3 127.0.0.1:5003           # read the real camera strea
 ```
 
 The waveform, amplitude, frequency, mock controller gain and latency, and six
-faults can also be switched from the dashboard while it runs. The simulation
+faults can also be switched from the dashboard while it runs. In replay mode the
+file is picked from a list (`test-data/` and `examples/`), so no path has to be
+typed; a relative path is read from this folder wherever the server was started. The simulation
 waits at t = 0 until Space (or ▶) is pressed; Space then pauses and resumes, R (or
 ↺) goes back to t = 0, F toggles presentation mode.
 
@@ -64,7 +71,7 @@ python3 tools/run_verification.py --out ~/strata-trials/verification --json
 Run the unit tests:
 
 ```sh
-python3 -m unittest discover -s tests -t . -v        # 156 tests
+python3 -m unittest discover -s tests -t . -v        # 165 tests
 ```
 
 Generate a longer synthetic fixture (the committed ones are only 0-500 ms):
@@ -85,16 +92,40 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 
 | Area | State |
 |---|---|
-| Measured 2D front view | Fixed table, base, derived stage (`xs = xb + xr`), floors 1-3 from M3 channels; unavailable targets drawn dashed and labelled, never interpolated into fiction |
+| Measured 2D front view | Fixed table, base, the "stage / floor 1" layer (floor 1 is fixed to the stage: M3's FLOOR_1 marker, or `xs = xb + xr` from M1), floor 2 and roof from M3 channels; unavailable targets drawn dashed and labelled, never interpolated into fiction |
 | Displacement chart | mm, signed, per-channel; `stage_relative_x` drawn dashed because it is a different reference frame; invalid samples become gaps |
-| Acceleration chart | m/s², configured sensors only |
+| Acceleration chart | m/s², configured sensors only: BASE, STAGE (the stage / floor 1 layer), FLOOR_2 and FLOOR_3 (roof), the names agreed with M2 |
+| Mock inputs | sine, two tones, frequency sweep, random shaking, and three real earthquake records (İzmit 1999, Kahramanmaraş 2023, İstanbul 2025) scaled so their largest displacement equals the chosen amplitude |
+| Replay | any JSONL/NDJSON recording; the dashboard lists `test-data/` (M3's five camera test outputs, M2's IMU capture) and `examples/` so a file is one click away |
 | Source health | waiting / live / stale / disconnected per source, with accepted, rejected, duplicate and invalid-measurement counters, and whether the stream is clock-mapped |
 | Provenance | `MOCK SIMULATION` / `REPLAY` label always visible in the top bar, and a `SIMULATED` tag on the OFF/ON comparison; a replayed recording keeps `recorded_origin` |
 | Records (OFF vs ON) | **Create new record** (Live) records an OFF run and an ON run into `records/<name>/off` and `/on`; **Load record** (any mode) plays either run. Both runs are aligned at the moment the shaking starts and cut to the same length, then compared per floor (RMS, peak, reduction) next to the base input of both runs, with warnings when the inputs differ, the input programs differ or the reported stabilizer state disagrees with the label. A re-recorded run is moved to `_discarded/`, never deleted. `records/example_mock` is a mock-made example, labelled mock everywhere |
 | Playback control | mock and replay start paused at t = 0 (READY); Space plays/pauses, R resets to t = 0 with the same settings |
 | Metrics | peak \|x\| and time-weighted RMS with gap-aware coverage and an acceptance threshold |
-| OFF/ON comparison (mock) | mock mode: every frame is computed with the stabilizer OFF and ON from the same base sample and streamed with the live data, so the comparison stops when the stream stops; per-floor sliding-window and whole-run reduction, with the closed-form prediction labelled as a formula. When a record is loaded this section shows the two measured runs instead |
-| Live adapters | NDJSON over TCP with reconnect; M3 normalizer done and tested; M1 and M2 connected but logged raw until their formats are agreed (see `EXPECTATIONS.md`, `INTEGRATION.md`) |
+| OFF/ON comparison (mock) | mock mode: every frame is computed with the stabilizer OFF and ON from the same base sample and streamed with the live data, so the comparison stops when the stream stops. A large roof reduction figure, a "reduction over time" chart with one line per floor (each can be hidden from its legend) plus the dashed "ideal reduction" line from the closed-form formula (sine input only), and an OFF/ON chart for a layer chosen in the "OFF vs ON details" card. When a record is loaded this section shows the two measured runs instead |
+| Live adapters | NDJSON over TCP with reconnect; M3 normalizer done and tested; M1 and M2 connected but logged raw. The M2 reader (`adapters/imu.py`) exists and is used for replaying M2 files; it is deliberately not wired into live mode yet (see `EXPECTATIONS.md`, `INTEGRATION.md`) |
+
+## Real earthquake records (mock inputs)
+
+| Name | Earthquake | Station, component | Source | Length |
+|---|---|---|---|---|
+| `izmit1999` | 17 Aug 1999 Kocaeli (İzmit), Mw 7.6 | İzmit (IZT), 90° | PEER NGA-West2, RSN1165 (processed displacement and acceleration) | 30 s |
+| `maras2023` | 6 Feb 2023 Kahramanmaraş (Pazarcık), Mw 7.8 | Kandilli KO.KHMN, Pazarcık, north-south | Kandilli Observatory FDSN service, raw accelerometer counts | 99 s |
+| `istanbul2025` | 23 Apr 2025 İstanbul (off Silivri), Mw 6.2 | Kandilli KO.SILV, Silivri, east-west | Kandilli Observatory FDSN service, raw accelerometer counts | 52 s |
+
+The two Kandilli records were processed by `tools/import_kandilli_record.py`
+(counts to m/s², 0.1-25 Hz Butterworth, double integration with a high-pass after
+each step, trimmed to 0.5-99 % of the Arias intensity). Each CSV in `app/data/`
+starts with a header naming its source. Peak ground acceleration after processing:
+Pazarcık 0.64 g, Silivri 0.056 g.
+
+In the mock simulation each record is scaled so that its **largest displacement
+equals Amplitude**; acceleration is scaled by the same factor and timing is the
+recording's own. A real record therefore looks gentler than a sine of the same
+amplitude: its peak is one short pulse, most of the record is far below it, and
+its displacement is dominated by slow (multi-second) motion that moves a small,
+stiff model almost rigidly. The RMS figures show this (İzmit at 10 mm: base RMS
+2.2 mm against 7.1 mm for a 0.7 Hz sine).
 
 ## Independent testing
 
@@ -122,6 +153,10 @@ arithmetic agrees with mathematics rather than with itself.
 | short pulse | peak A, RMS A√(w/T) | a large peak with a small RMS |
 | deterministic noise | — | reproducibility across runs |
 
+These closed-form signals exist only for this verification. The dashboard and the
+command line offer sine, two tones, frequency sweep, random shaking and three real
+earthquake records (İzmit 1999, Kahramanmaraş 2023, İstanbul 2025).
+
 Faults are injected separately from the waveform, so any input can be run with
 any failure: roof marker lost, CV reference lost, IMU feed dropped, IMU
 saturated, duplicate frames, frames out of order, and a stream with no approved
@@ -139,7 +174,9 @@ M4-digital-twin/
   app/
     __main__.py          CLI entry point (python3 -m app)
     config.py            F01 configuration validation
-    waveforms.py         deterministic test inputs with closed-form peak/RMS
+    waveforms.py         mock base inputs (incl. real earthquake records) and the
+                         closed-form verification signals
+    data/                the three earthquake records, processed to displacement/acceleration CSV
     faults.py            injectable failures, independent of the waveform
     scenarios.py         the independent test suite and its expectations
     model.py             F05/F06 normalized Sample and Event types
@@ -155,19 +192,24 @@ M4-digital-twin/
     pacing.py            pausable playback clock (Space)
     ab.py                OFF/ON model prediction and the scripted A/B run
     transport.py         NDJSON over TCP client for live producers
-    adapters/            base, cv (M3 records), synthetic, replay, live
+    adapters/            base, cv (M3 records), imu (M2 records), synthetic, replay, live
     web/                 index.html, app.js, style.css
   contracts/
     normalized-sample.schema.json   internal numeric sample (unchanged)
     event.schema.json               internal event record (new)
   examples/              synthetic fixtures (unchanged)
+  test-data/             real test outputs of the other modules, offered in Replay
+    m3/                  M3's five camera runs (copies of M3-computer-vision/results)
+    m2/                  M2's IMU capture
   records/               OFF/ON records; only example_mock is shared in git
+  screenshots/           dashboard screenshots for the presentation, with captions
   tools/
     replay.py            original stdout replay CLI (unchanged)
     make_fixture.py      longer synthetic fixture generator
     run_verification.py  runs the suite and writes the acceptance report
     make_example_record.py  regenerates records/example_mock
-  tests/                 156 tests, standard library only
+    import_kandilli_record.py  turns a Kandilli accelerometer record into a waveform CSV (needs obspy)
+  tests/                 165 tests, standard library only
   EXPECTATIONS.md, .tr.md  what we expect from M1-M3 and how we coordinate
   INTEGRATION.md         assumptions, open contract decisions, verification status
   USAGE.md, USAGE.tr.md  how to run and use the dashboard (English, Turkish)
@@ -230,8 +272,8 @@ These are tested, not just documented:
 | Source | Input | Use |
 |---|---|---|
 | M1 | Stage displacement, timestamp, ON/OFF and limit/fault status | Stage view, control-state labels, trial segmentation |
-| M2 | Calibrated acceleration, timestamp, sensor identity and health | Acceleration plots and peak/RMS metrics |
-| M3 | BASE and FLOOR_1-3 signed X displacement in mm, timestamp, validity/confidence and events | Measured structural motion and displacement plots |
+| M2 | X acceleration in m/s² from BASE, STAGE, FLOOR_2 and FLOOR_3, timestamp, sensor health | Acceleration plots and peak/RMS metrics |
+| M3 | BASE and FLOOR_1-3 signed X displacement in mm (FLOOR_1 = the stage / floor 1 layer), timestamp, validity/confidence and events | Measured structural motion and displacement plots |
 | Local fixtures | Explicitly synthetic records or recorded trials | Independent development and replay |
 
 Outputs: live structure view, synchronized plots, stream-quality indicators,
@@ -239,10 +281,10 @@ per-trial peak/RMS metrics, OFF/ON comparison, and exported data/report files.
 
 ## Next
 
-1. Agree clock mapping, sensor placement, units and transport with M1-M3 (see
-   `EXPECTATIONS.md`), then write the M1 and M2 readers against
-   `app/adapters/base.py`. M1's shaking-start/stop events and program description
-   will replace the onset detection used today to align OFF and ON runs.
+1. Agree clock mapping, +X direction and transport with M1-M3 (see
+   `EXPECTATIONS.md`). Then wire the M2 reader into live mode and write the M1
+   reader against `app/adapters/base.py`. M1's shaking-start/stop events and program
+   description will replace the onset detection used today to align OFF and ON runs.
 2. Long-run buffer and latency measurement (V19) on the demonstration laptop.
 3. Replay equivalence across a recorded physical trial (V20) once one exists.
 

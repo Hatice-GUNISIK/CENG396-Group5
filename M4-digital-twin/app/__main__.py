@@ -4,7 +4,7 @@ Examples
 --------
     python3 -m app
     python3 -m app --control off --amplitude 14
-    python3 -m app --waveform square --frequency 0.4
+    python3 -m app --waveform maras2023 --amplitude 10
     python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
     python3 -m app --replay examples/cv_mock.jsonl --speed 0.5
     python3 -m app --config my-config.json
@@ -78,8 +78,8 @@ def main(argv=None) -> int:
     parser.add_argument("--amplitude", type=float, default=None, help="simulated base amplitude in mm")
     parser.add_argument("--frequency", type=float, default=None, help="simulated shake frequency in Hz")
     parser.add_argument("--waveform", default=None,
-                        help="zero, constant, sine, square, triangle, sawtooth, "
-                             "multitone, chirp, step, impulse or noise")
+                        help="sine, multitone, chirp, noise, izmit1999, maras2023 "
+                             "or istanbul2025")
     parser.add_argument("--fault", action="append", default=None,
                         choices=("marker-loss", "reference-loss", "imu-dropout",
                                  "imu-saturation", "duplicates", "unmapped-imu-clock"),

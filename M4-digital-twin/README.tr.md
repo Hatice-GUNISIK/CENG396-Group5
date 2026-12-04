@@ -3,11 +3,14 @@
 English: [README.md](README.md)
 
 **Sorumlular:** Semih Çakır ve Enes Taha Kılıç
-**Durum (3 Aralık 2026):** Üç modlu, çalışan yerel panel: mock simülasyon, replay ve
-canlı. Canlı mod bugün Modül 3'ü okuyabiliyor. Modül 1 ve Modül 2'nin formatları
-henüz belli değil. Aynı sarsıntıyla yapılmış iki koşudan oluşan OFF/ON kayıtları
-alınabiliyor, oynatılabiliyor ve karşılaştırılabiliyor. Hiçbir yerde fiziksel ölçüm
-yapıldığı iddia edilmiyor.
+**Durum (4 Aralık 2026):** Üç modlu, çalışan yerel panel: mock simülasyon, replay ve
+canlı. Canlı mod bugün Modül 3'ü okuyabiliyor. Modül 2'nin dosya formatı replay'de
+okunuyor (canlı bağlantısı bilerek henüz kurulmadı); Modül 1'in formatı henüz belli
+değil. Diğer modüllerin gerçek test çıktıları panelde bir listeden seçilip
+oynatılabiliyor. Aynı sarsıntıyla yapılmış iki koşudan oluşan OFF/ON kayıtları
+alınabiliyor, oynatılabiliyor ve karşılaştırılabiliyor. Mock simülasyon maketi üç
+gerçek deprem kaydıyla sarsabiliyor. Hiçbir yerde fiziksel ölçüm yapıldığı iddia
+edilmiyor.
 
 Kısa kılavuzlar: [USAGE.tr.md](USAGE.tr.md) (nasıl çalıştırılır, nasıl kullanılır),
 [EXPECTATIONS.tr.md](EXPECTATIONS.tr.md) (M1, M2 ve M3'ten beklediklerimiz ve nasıl
@@ -35,8 +38,10 @@ python3 -m app
 
 ```sh
 python3 -m app --control off --amplitude 14        # mock M1 kontrolü OFF bildirir
-python3 -m app --waveform square --frequency 0.4   # farklı bir test girdisi
+python3 -m app --waveform maras2023 --amplitude 10  # gerçek deprem kaydı
 python3 -m app --waveform chirp --fault marker-loss --fault imu-dropout
+python3 -m app --replay test-data/m3/Hizli_Hareket.jsonl  # M3'ün gerçek test çıktısı
+python3 -m app --replay test-data/m2/imu_capture.ndjson   # M2'nin gerçek IMU kaydı
 python3 -m app --replay examples/cv_mock.jsonl     # M3 formatındaki örneği oynat
 python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 python3 -m app --port 9000 --records-root ~/strata-records --verbose
@@ -46,7 +51,9 @@ python3 -m app --live --m3 127.0.0.1:5003           # gerçek kamera akışını
 ```
 
 Dalga şekli, genlik, frekans, mock kontrolcünün kazancı ve gecikmesi ve altı arıza,
-panel çalışırken arayüzden de değiştirilebilir. Simülasyon Space'e (ya da ▶'ye)
+panel çalışırken arayüzden de değiştirilebilir. Replay modunda dosya bir listeden
+seçilir (`test-data/` ve `examples/`), yol yazmak gerekmez; göreli bir yol, sunucu
+nereden başlatılırsa başlatılsın bu klasöre göre okunur. Simülasyon Space'e (ya da ▶'ye)
 basılana kadar t = 0'da bekler. Sonra Space duraklatır ve devam ettirir, R (ya da ↺)
 t = 0'a döner, F sunum modunu açıp kapatır.
 
@@ -62,7 +69,7 @@ python3 tools/run_verification.py --out ~/strata-trials/verification --json
 Birim testleri:
 
 ```sh
-python3 -m unittest discover -s tests -t . -v        # 156 test
+python3 -m unittest discover -s tests -t . -v        # 165 test
 ```
 
 Daha uzun bir sentetik örnek dosya üretmek için (repodakiler sadece 0-500 ms):
@@ -83,16 +90,40 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 
 | Alan | Durum |
 |---|---|
-| Ölçüme dayalı 2B önden görünüm | Sabit masa, taban, türetilmiş stabilizör konumu (`xs = xb + xr`), M3 kanallarından kat 1-3. Verisi olmayan hedef kesikli çizilir ve etiketlenir, tahminle doldurulmaz |
+| Ölçüme dayalı 2B önden görünüm | Sabit masa, taban, "stage / floor 1" katmanı (kat 1 stage'e sabit: M3'ün FLOOR_1 marker'ı ya da M1'den `xs = xb + xr`), M3 kanallarından kat 2 ve çatı. Verisi olmayan hedef kesikli çizilir ve etiketlenir, tahminle doldurulmaz |
 | Yer değiştirme grafiği | mm, işaretli, kanal başına. `stage_relative_x` farklı bir referansa göre ölçüldüğü için kesikli çizilir. Geçersiz örnekler boşluk olarak kalır. Her kanal onay kutusuyla gizlenebilir |
-| İvme grafiği | m/s², sadece tanımlı sensörler |
+| İvme grafiği | m/s², sadece tanımlı sensörler: BASE, STAGE ("stage / floor 1" katmanı), FLOOR_2 ve FLOOR_3 (çatı); M2 ile anlaşılan adlar |
+| Mock girdileri | sinüs, iki ton, frekans taraması, rastgele sarsıntı ve üç gerçek deprem kaydı (İzmit 1999, Kahramanmaraş 2023, İstanbul 2025); en büyük yer değiştirmeleri seçilen genliğe eşit olacak şekilde ölçeklenir |
+| Replay | herhangi bir JSONL/NDJSON kaydı; panel `test-data/` (M3'ün beş kamera test çıktısı, M2'nin IMU kaydı) ve `examples/` klasörlerini listeler, dosya tek tıkla seçilir |
 | Kaynak sağlığı | Her kaynak için bekliyor / canlı / eski / bağlantı yok durumu. Kabul edilen, reddedilen, tekrar eden ve geçersiz ölçüm sayaçları, akışın saat eşlemesi olup olmadığı |
 | Verinin kaynağı | Üst çubukta `MOCK SIMULATION` / `REPLAY` etiketi her zaman görünür, OFF/ON karşılaştırmasında `SIMULATED` etiketi var. Oynatılan kayıt `recorded_origin` bilgisini korur |
 | Kayıtlar (OFF ve ON) | **Create new record** (Live) bir OFF ve bir ON koşusunu `records/<isim>/off` ve `/on` altına kaydeder. **Load record** (her modda) iki koşudan birini oynatır. İki koşu sarsıntının başladığı anda hizalanır ve aynı uzunluğa kesilir, sonra kat kat karşılaştırılır (RMS, tepe, azalma); yanında iki koşunun base girdisi gösterilir. Girdiler farklıysa, girdi programları farklıysa ya da bildirilen stabilizatör durumu etiketle uyuşmuyorsa uyarı çıkar. Yeniden çekilen koşu silinmez, `_discarded/` içine taşınır. `records/example_mock` mock'tan üretilmiş, her yerde mock olarak işaretli bir örnek |
 | Oynatma kontrolü | Mock ve replay t = 0'da duraklatılmış başlar (READY). Space oynatır/duraklatır, R aynı ayarlarla t = 0'a döner |
 | Metrikler | Tepe \|x\| ve zaman ağırlıklı RMS. Boşlukları hesaba katan kapsama oranı ve kabul eşiği |
-| OFF/ON karşılaştırması (mock) | Mock modda her kare aynı taban örneğinden stabilizör kapalı ve açık olarak hesaplanır ve canlı veriyle birlikte gelir. Akış durursa karşılaştırma da durur. Kat başına kayan pencere ve koşu boyu azalma gösterilir, formül tahmini "formül" diye etiketlenir. Bir kayıt yüklendiğinde bu bölüm onun yerine ölçülmüş iki koşuyu gösterir |
-| Canlı bağlantılar | TCP üzerinden satır satır JSON, kopunca yeniden bağlanır. M3 okuyucusu hazır ve test edildi. M1 ve M2 bağlanabiliyor ama formatları belli olana kadar kayıtları yorumlanmadan saklanıyor (bkz. `EXPECTATIONS.tr.md`, `INTEGRATION.md`) |
+| OFF/ON karşılaştırması (mock) | Mock modda her kare aynı taban örneğinden stabilizör kapalı ve açık olarak hesaplanır ve canlı veriyle birlikte gelir. Akış durursa karşılaştırma da durur. Büyük çatı azalma yüzdesi, kat başına tablo, her kat için bir çizgisi olan "reduction over time" grafiği (her çizgi lejanttan gizlenebilir) ve kapalı formülden gelen kesikli "ideal reduction" çizgisi (yalnızca sinüs girdide), ayrıca "OFF vs ON details" kartında seçilen katman için OFF/ON grafiği. Bir kayıt yüklendiğinde bu bölüm onun yerine ölçülmüş iki koşuyu gösterir |
+| Canlı bağlantılar | TCP üzerinden satır satır JSON, kopunca yeniden bağlanır. M3 okuyucusu hazır ve test edildi. M1 ve M2 bağlanabiliyor ama kayıtları yorumlanmadan saklanıyor. M2 okuyucusu (`adapters/imu.py`) yazıldı ve M2 dosyalarını oynatmak için kullanılıyor; canlı moda bilerek henüz bağlanmadı (bkz. `EXPECTATIONS.tr.md`, `INTEGRATION.md`) |
+
+## Gerçek deprem kayıtları (mock girdileri)
+
+| Ad | Deprem | İstasyon, bileşen | Kaynak | Süre |
+|---|---|---|---|---|
+| `izmit1999` | 17 Ağu 1999 Kocaeli (İzmit), Mw 7.6 | İzmit (IZT), 90° | PEER NGA-West2, RSN1165 (işlenmiş yer değiştirme ve ivme) | 30 sn |
+| `maras2023` | 6 Şub 2023 Kahramanmaraş (Pazarcık), Mw 7.8 | Kandilli KO.KHMN, Pazarcık, kuzey-güney | Kandilli Rasathanesi FDSN servisi, ham ivmeölçer sayımları | 99 sn |
+| `istanbul2025` | 23 Nis 2025 İstanbul (Silivri açıkları), Mw 6.2 | Kandilli KO.SILV, Silivri, doğu-batı | Kandilli Rasathanesi FDSN servisi, ham ivmeölçer sayımları | 52 sn |
+
+İki Kandilli kaydı `tools/import_kandilli_record.py` ile işlendi (sayımdan m/s²'ye,
+0.1-25 Hz Butterworth filtre, her adımdan sonra yüksek geçiren filtreyle iki kez
+integral, Arias şiddetinin %0.5-99 aralığına kırpma). `app/data/` içindeki her CSV
+kaynağını yazan bir başlıkla başlar. İşlemeden sonra tepe yer ivmesi: Pazarcık
+0.64 g, Silivri 0.056 g.
+
+Mock simülasyonda her kayıt **en büyük yer değiştirmesi Amplitude'a eşit** olacak
+şekilde ölçeklenir; ivme aynı katsayıyla ölçeklenir, zamanlama kaydın kendisidir. Bu
+yüzden gerçek bir kayıt aynı genlikteki sinüsten daha yumuşak görünür: tepesi tek
+kısa bir atımdır, kaydın çoğu onun çok altındadır ve yer değiştirmesine yavaş (birkaç
+saniyelik) hareket hakimdir; bu da küçük ve rijit maketi neredeyse tek parça halinde
+kaydırır. RMS değerleri bunu gösterir (10 mm'de İzmit: taban RMS 2.2 mm, 0.7 Hz
+sinüste 7.1 mm).
 
 ## Bağımsız test
 
@@ -120,6 +151,10 @@ matematikle uyuştuğunu gösterir.
 | kısa darbe | tepe A, RMS A√(w/T) | büyük tepe, küçük RMS |
 | belirlenimci gürültü | — | farklı çalıştırmalarda aynı sonuç |
 
+Formülle bilinen bu sinyaller yalnızca bu doğrulama için var. Dashboard ve komut satırı
+sinüs, iki ton, frekans taraması, rastgele sarsıntı ve üç gerçek deprem kaydı (İzmit
+1999, Kahramanmaraş 2023, İstanbul 2025) sunar.
+
 Arızalar dalgadan bağımsız verilir, yani her girdi her arızayla çalıştırılabilir: çatı
 markerının kaybı, kamera referansının kaybı, IMU verisinin kesilmesi, IMU'nun doyması,
 tekrar eden kareler, sırası karışmış kareler ve onaylı saat eşlemesi olmayan bir akış.
@@ -137,7 +172,9 @@ M4-digital-twin/
   app/
     __main__.py          komut satırı girişi (python3 -m app)
     config.py            F01 ayarların doğrulanması
-    waveforms.py         tepe/RMS değeri formülle bilinen test girdileri
+    waveforms.py         mock taban girdileri (gerçek deprem kayıtları dahil) ve
+                         formülle bilinen doğrulama sinyalleri
+    data/                üç deprem kaydı, yer değiştirme/ivme CSV'si olarak işlenmiş
     faults.py            dalgadan bağımsız verilebilen arızalar
     scenarios.py         bağımsız test paketi ve beklentileri
     model.py             F05/F06 normalize Sample ve Event tipleri
@@ -153,19 +190,24 @@ M4-digital-twin/
     pacing.py            duraklatılabilen oynatma saati (Space)
     ab.py                OFF/ON formül tahmini ve senaryolu A/B koşusu
     transport.py         canlı kaynaklar için TCP üzerinden JSON istemcisi
-    adapters/            base, cv (M3 kayıtları), synthetic, replay, live
+    adapters/            base, cv (M3 kayıtları), imu (M2 kayıtları), synthetic, replay, live
     web/                 index.html, app.js, style.css
   contracts/
     normalized-sample.schema.json   iç örnek formatı (değişmedi)
     event.schema.json               iç olay kaydı (yeni)
   examples/              sentetik örnek kayıtlar (değişmedi)
+  test-data/             diğer modüllerin gerçek test çıktıları, Replay'de sunulur
+    m3/                  M3'ün beş kamera koşusu (M3-computer-vision/results kopyaları)
+    m2/                  M2'nin IMU kaydı
   records/               OFF/ON kayıtları; git'te sadece example_mock paylaşılır
+  screenshots/           sunum için panel ekran görüntüleri, açıklamalarıyla
   tools/
     replay.py            eski replay aracı (değişmedi)
     make_fixture.py      daha uzun sentetik kayıt üretici
     run_verification.py  test paketini çalıştırıp kabul raporunu yazar
     make_example_record.py  records/example_mock kaydını yeniden üretir
-  tests/                 156 test, sadece standart kütüphane
+    import_kandilli_record.py  Kandilli ivmeölçer kaydını dalga CSV'sine çevirir (obspy gerekir)
+  tests/                 165 test, sadece standart kütüphane
   EXPECTATIONS.md, .tr.md  M1-M3'ten beklentiler ve koordinasyon planı
   INTEGRATION.md         varsayımlar, açık kararlar, doğrulama durumu
   USAGE.md, USAGE.tr.md  panelin kullanımı (İngilizce, Türkçe)
@@ -228,8 +270,8 @@ Bunlar sadece yazılmış değil, testlerle kontrol ediliyor:
 | Kaynak | Girdi | Kullanım |
 |---|---|---|
 | M1 | Stabilizör konumu, zaman damgası, ON/OFF ve limit/arıza durumu | Stabilizör görünümü, kontrol durumu etiketleri, denemelerin ayrılması |
-| M2 | Kalibre edilmiş ivme, zaman damgası, sensör kimliği ve sağlığı | İvme grafikleri ve tepe/RMS metrikleri |
-| M3 | BASE ve FLOOR_1-3 için mm cinsinden işaretli X yer değiştirmesi, zaman damgası, geçerlilik/güven ve olaylar | Ölçülen yapı hareketi ve yer değiştirme grafikleri |
+| M2 | BASE, STAGE, FLOOR_2 ve FLOOR_3'ten m/s² cinsinden X ivmesi, zaman damgası, sensör sağlığı | İvme grafikleri ve tepe/RMS metrikleri |
+| M3 | BASE ve FLOOR_1-3 için mm cinsinden işaretli X yer değiştirmesi (FLOOR_1 = "stage / floor 1" katmanı), zaman damgası, geçerlilik/güven ve olaylar | Ölçülen yapı hareketi ve yer değiştirme grafikleri |
 | Yerel örnekler | Açıkça sentetik kayıtlar veya kaydedilmiş denemeler | Bağımsız geliştirme ve replay |
 
 Çıktılar: canlı yapı görünümü, eşlenmiş grafikler, akış kalitesi göstergeleri, deneme
@@ -238,9 +280,9 @@ dosyaları.
 
 ## Sıradaki adımlar
 
-1. M1-M3 ile saat eşleme, sensör yerleşimi, birimler ve taşıma konusunda anlaşmak
-   (bkz. `EXPECTATIONS.tr.md`), sonra M1 ve M2 okuyucularını `app/adapters/base.py`
-   üzerine yazmak. M1'in sarsıntı başladı/bitti olayları ve program bilgisi, bugün
+1. M1-M3 ile saat eşleme, +X yönü ve taşıma konusunda anlaşmak (bkz.
+   `EXPECTATIONS.tr.md`). Sonra M2 okuyucusunu canlı moda bağlamak ve M1 okuyucusunu
+   `app/adapters/base.py` üzerine yazmak. M1'in sarsıntı başladı/bitti olayları ve program bilgisi, bugün
    OFF ve ON koşularını hizalamak için kullanılan başlangıç tespitinin yerini alacak.
 2. Sunum bilgisayarında uzun süreli tampon ve gecikme ölçümü (V19).
 3. Kaydedilmiş fiziksel bir deneme olduğunda replay eşdeğerliği (V20).

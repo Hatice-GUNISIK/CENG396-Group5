@@ -149,6 +149,10 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/ab":
             self._ab()
             return
+        if route == "/api/replay-files":
+            from .config import replay_files
+            self._send_json({"files": replay_files()})
+            return
         if route == "/api/records":
             self._send_json({"records": self.pipeline.records.list(),
                              "root": str(self.pipeline.records.root)})
