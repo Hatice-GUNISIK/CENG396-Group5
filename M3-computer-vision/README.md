@@ -18,6 +18,12 @@ On Windows activate with `.venv\Scripts\activate`.
     python track.py synthetic.mp4 --ref-mm 440 --zero-at 0
     python -m unittest -v
 
+## Plot a run
+
+    python plot.py trials/<trial_id>
+
+Writes `plot.png` into the trial folder and prints the median value of every still period of 1 s or more.
+
 ## Use it with a phone video
 
 1. `python make_markers.py`, print `markers.pdf` at 100 %, check the bar is 100 mm, measure a black square
