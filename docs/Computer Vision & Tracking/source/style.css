@@ -1,0 +1,49 @@
+/* Shared print style for the Module 3 documents. Build: see build.sh */
+@page {
+  size: A4;
+  margin: 24mm 20mm 20mm 20mm;
+  @top-left { content: "STRATA"; font: 9.5pt Charter, Georgia, serif; letter-spacing: .08em; vertical-align: bottom; padding-bottom: 2mm; border-bottom: .35pt solid #444; }
+  @top-right { content: ""; font: italic 9.5pt Charter, Georgia, serif; vertical-align: bottom; padding-bottom: 2mm; border-bottom: .35pt solid #444; }
+  @bottom-center { content: "Page " counter(page) " of " counter(pages); font: 9.5pt Charter, Georgia, serif; }
+}
+:root { --ink: #262626; --line: #8c8c8c; --panel: #f6f6f6; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font: 10.4pt/1.42 Charter, Georgia, serif; color: var(--ink); margin: 0; }
+p { margin: 0 0 6pt; text-align: justify; hyphens: auto; }
+.title { text-align: center; margin-bottom: 10pt; }
+.title .brand { font: 700 25pt/1.1 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: .32em; margin-left: .32em; }
+.title .motto { font: 7pt "Helvetica Neue", Helvetica, sans-serif; letter-spacing: .03em; }
+.title hr { border: 0; border-top: .8pt solid var(--ink); margin: 6pt 0 10pt; }
+.title h1 { font-size: 16pt; margin: 0; }
+.title h2 { font-size: 12.5pt; margin: 2pt 0 6pt; }
+.title div { margin: 3pt 0; font-size: 10.4pt; }
+h2.sec { font-size: 13pt; margin: 15pt 0 7pt; padding-bottom: 2pt; border-bottom: .5pt solid var(--ink); break-after: avoid; }
+h3 { font-size: 10.8pt; margin: 10pt 0 4pt; break-after: avoid; }
+.note { border: .6pt solid var(--line); background: var(--panel); padding: 5pt 7pt; margin: 6pt 0 8pt; font-size: 9.6pt; text-align: justify; }
+.new { border-left: 2.2pt solid #333; }
+table { border-collapse: collapse; width: 100%; margin: 6pt 0 4pt; font-size: 9.4pt; break-inside: auto; }
+thead th { text-align: left; border-top: 1pt solid var(--ink); border-bottom: .6pt solid var(--ink); padding: 3pt 5pt; }
+td { vertical-align: top; padding: 2.6pt 5pt; text-align: left; }
+tbody tr:last-child td { border-bottom: 1pt solid var(--ink); }
+tr { break-inside: avoid; }
+tr.mid th { border-top: .6pt solid var(--ink); border-bottom: .6pt solid var(--ink); text-align: left; padding: 3pt 5pt; }
+td.fn { width: 36mm; } td.fn b { display: block; } td.num { text-align: right; white-space: nowrap; }
+.caption { font-size: 9.2pt; text-align: center; margin: 3pt 0 10pt; }
+figure { margin: 8pt 0; break-inside: avoid; text-align: center; }
+figure img { max-width: 100%; }
+figcaption { font-size: 9.2pt; text-align: left; margin-top: 4pt; }
+code, .mono { font: 8.6pt Menlo, "SF Mono", monospace; }
+pre { font: 7.9pt/1.35 Menlo, "SF Mono", monospace; background: var(--panel); border: .6pt solid var(--line); padding: 6pt 7pt; margin: 6pt 0; white-space: pre-wrap; break-inside: avoid; }
+ul, ol { margin: 3pt 0 6pt; padding-left: 18pt; } li { margin: 2pt 0; text-align: justify; }
+.eq { text-align: center; font-style: italic; margin: 6pt 0; font-size: 10.6pt; }
+.eq span { font-style: normal; }
+.small { font-size: 9.4pt; }
+.pb { break-before: page; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4pt; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4pt; }
+.bars { width: 100%; font-size: 9.4pt; }
+.bars td { padding: 1.6pt 4pt; border: 0 !important; }
+.bar { height: 8pt; background: #e6e6e6; width: 62mm; position: relative; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #333; }
+.bar i.done { background: #b3b3b3; }
+svg text { font-family: Charter, Georgia, serif; }

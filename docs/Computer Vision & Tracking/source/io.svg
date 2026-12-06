@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 330" width="100%" font-family="Charter, Georgia, serif" font-size="10.5" fill="#262626">
+  <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#262626"/></marker></defs>
+  <g font-weight="bold" font-size="12" text-anchor="middle"><text x="100" y="14">INPUTS</text><text x="340" y="14">MODULE</text><text x="580" y="14">OUTPUTS</text></g>
+  <g stroke="#262626" stroke-width=".8" fill="#fff">
+    <rect x="0" y="26" width="200" height="40"/><rect x="0" y="86" width="200" height="40"/><rect x="0" y="146" width="200" height="40"/><rect x="0" y="206" width="200" height="40"/><rect x="0" y="266" width="200" height="40"/>
+  </g>
+  <g>
+    <text x="7" y="42" font-weight="bold">01   Image frames</text><text x="7" y="57" font-size="9.5">Live camera or recorded video</text>
+    <text x="7" y="102" font-weight="bold">02   Marker configuration</text><text x="7" y="117" font-size="9.5">Reference, base, and floor IDs</text>
+    <text x="7" y="162" font-weight="bold">03   Calibration data</text><text x="7" y="177" font-size="9.5">Lens correction, mm/pixel, +X</text>
+    <text x="7" y="222" font-weight="bold">04   Trial reference</text><text x="7" y="237" font-size="9.5">Zero positions + trial ID + start</text>
+    <text x="7" y="282" font-weight="bold">05   Timing information</text><text x="7" y="297" font-size="9.5">Frame clock / video timestamps</text>
+  </g>
+  <rect x="265" y="26" width="150" height="290" fill="#f6f6f6" stroke="#262626" stroke-width="1"/>
+  <rect x="265" y="26" width="150" height="38" fill="#262626"/>
+  <text x="340" y="51" fill="#fff" font-size="15" text-anchor="middle">MODULE 3</text>
+  <g text-anchor="middle">
+    <text x="340" y="84" font-weight="bold" font-size="11.5">Computer Vision</text><text x="340" y="99" font-weight="bold" font-size="11.5">&amp; Motion Tracking</text>
+    <text x="340" y="126">Detect markers</text>
+    <text x="340" y="160">Track X position</text>
+    <text x="340" y="194" font-weight="bold">Calculate acceleration</text>
+    <text x="340" y="228">Validate and export</text>
+    <text x="340" y="282" font-size="9.5">Operates and can be</text><text x="340" y="295" font-size="9.5">tested independently</text>
+  </g>
+  <g stroke="#262626" stroke-width=".9" marker-end="url(#ah)">
+    <line x1="340" y1="131" x2="340" y2="147"/><line x1="340" y1="165" x2="340" y2="181"/><line x1="340" y1="199" x2="340" y2="215"/>
+  </g>
+  <line x1="285" y1="258" x2="395" y2="258" stroke="#8c8c8c" stroke-width=".6"/>
+  <g stroke="#262626" stroke-width=".9" marker-end="url(#ah)">
+    <line x1="200" y1="46" x2="264" y2="46"/><line x1="200" y1="106" x2="264" y2="106"/><line x1="200" y1="166" x2="264" y2="166"/><line x1="200" y1="226" x2="264" y2="226"/><line x1="200" y1="286" x2="264" y2="286"/>
+    <line x1="415" y1="66" x2="479" y2="66"/><line x1="415" y1="176" x2="479" y2="176"/><line x1="415" y1="276" x2="479" y2="276"/>
+  </g>
+  <g stroke="#262626" fill="#f6f6f6"><rect x="480" y="26" width="200" height="84" stroke-width="1.6"/><rect x="480" y="136" width="200" height="72" stroke-width=".8"/><rect x="480" y="236" width="200" height="72" stroke-width=".8"/></g>
+  <g font-size="9.5">
+    <text x="487" y="42" font-weight="bold" font-size="10.5">A   Acceleration records (main)</text>
+    <text x="487" y="57">Horizontal a (m/s²): base + floors</text><text x="487" y="70">+ velocity (mm/s), position (mm)</text>
+    <text x="487" y="83">Marker/frame IDs + timestamp</text><text x="487" y="99"><tspan font-weight="bold">To:</tspan> Module 4 + local log</text>
+    <text x="487" y="152" font-weight="bold" font-size="10.5">B   Quality and events</text>
+    <text x="487" y="167">Confidence + validity + reason</text><text x="487" y="180">Marker lost / recovered events</text><text x="487" y="196"><tspan font-weight="bold">To:</tspan> Module 4 + local log</text>
+    <text x="487" y="252" font-weight="bold" font-size="10.5">C   Trial files</text>
+    <text x="487" y="267">JSON Lines / CSV log + metadata</text><text x="487" y="280">Annotated video, plots, summary</text><text x="487" y="296"><tspan font-weight="bold">For:</tspan> testing, replay, reports</text>
+  </g>
+</svg>

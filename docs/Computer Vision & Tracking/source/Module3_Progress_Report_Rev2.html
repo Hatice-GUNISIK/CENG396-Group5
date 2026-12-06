@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Strata – Module 3 Progress Report (Revision 2: acceleration)</title>
+<link rel="stylesheet" href="style.css">
+<style>@page { @top-right { content: "Module 3 Progress Report · CENG 396"; } }</style>
+</head><body>
+
+<div class="title">
+  <div class="brand">STRATA</div>
+  <div class="motto">WE BUILD SAFETY, NOT ASSUMPTIONS.</div>
+  <hr>
+  <h1>Module 3 Progress Report</h1>
+  <h2>Computer Vision &amp; Motion Tracking</h2>
+  <div class="small">Active Base Stabilization and Real-Time Structural Digital Twin</div>
+  <div class="small">CENG 396 · Group 5 · Revision 2 (acceleration update): 7 December 2026</div>
+  <div class="small"><b>Instructor:</b> Erkan Zergeroğlu</div>
+</div>
+
+<div class="note"><b>Summary.</b> After the demonstrations, the instructor asked that the acceleration be obtained by our own calculation, with displacement no longer the main focus. Module 3 now calculates the <b>horizontal acceleration (m/s²)</b> of the base and the three floors from the marker positions it tracks. It writes the acceleration in every record, shows it on the annotated video and plots it for every run. The five recorded tests were processed again: the still noise is 0.001–0.002 m/s² RMS, and the known-motion pushes give clear pulses of 0.5–0.7 m/s². The automated suite grew from 19 to 25 tests, all passing. The calculated acceleration has <b>not yet been compared with an accelerometer</b>; that comparison is the next check (Section 8). The module is still about 70 % complete.</div>
+<p class="small"><i>This revision supersedes the displacement-focused report (<code>Module3_Progress_Report.pdf</code>), which is kept unchanged for reference.</i></p>
+
+<h2 class="sec">1&nbsp;&nbsp; Module 3 Inputs and Outputs</h2>
+<p>Module 3 measures the horizontal motion of the lower base and the three floors with a fixed camera and printed markers. Its main output is now the calculated acceleration. The position in millimetres is the step in between and is still delivered with it. The module works, and can be tested, without the other modules.</p>
+<figure><img src="io.svg" style="width:100%">
+<figcaption style="text-align:center">Figure 1: Module 3 input–output diagram, revision 2: output A carries acceleration as the main quantity.</figcaption></figure>
+
+<h2 class="sec">2&nbsp;&nbsp; What We Used</h2>
+<p>For this stage every input came from a recorded phone video and a small configuration file. Every output was written to local files that Module 4 can read.</p>
+<table><thead><tr><th style="width:42mm">Designed input</th><th>What we used</th></tr></thead><tbody>
+<tr><td>01 Image frames</td><td>Recorded iPhone video, 30 fps, main camera at 1×, original files (replay mode)</td></tr>
+<tr><td>02 Marker configuration</td><td><code>config.json</code>: dictionary DICT_4X4_50; references ID 0 and 1, BASE 10, FLOOR_1–3 21–23; acceleration window ±0.2 s, polynomial order 4</td></tr>
+<tr><td>03 Calibration data</td><td>Scale from the measured reference distance <i>D</i> = 299 mm, giving 0.430 mm per pixel; +X from ID 0 towards ID 1</td></tr>
+<tr><td>04 Trial reference</td><td>Zero taken automatically at 1 s from 30 still frames; a new folder and ID for every trial</td></tr>
+<tr><td>05 Timing information</td><td>The video's own frame timestamps, which the acceleration fit uses directly</td></tr>
+<tr class="mid"><th>Designed output</th><th>What we produced</th></tr>
+<tr><td><b>A Acceleration records</b></td><td><code>measurements.jsonl</code> and <code>measurements.csv</code>: <code>ax_m_s2</code> (m/s²), <code>vx_mm_s</code> and <code>x_mm</code> for BASE and FLOOR_1–3, with frame number and time, one row per frame</td></tr>
+<tr><td>B Quality and events</td><td>Validity and reason for both position and acceleration in every frame (<code>accel_reason</code>: <code>ok</code>, <code>gap_in_window</code>, <code>edge</code>); <code>events.jsonl</code> with <code>marker_lost</code> and <code>marker_recovered</code></td></tr>
+<tr><td>C Trial files</td><td><code>metadata.json</code> (scale, zero, acceleration method, frequency response, expected noise), <code>summary.json</code> (peak and RMS acceleration per target), annotated video, <code>plot.png</code> (acceleration) and <code>plot_displacement.png</code></td></tr>
+</tbody></table>
+<p class="caption">Table 1: Designed inputs and outputs (Figure 1) and what was used in this stage.</p>
+
+<h2 class="sec">3&nbsp;&nbsp; How the Acceleration is Calculated</h2>
+<p>A camera measures position, so the acceleration has to be calculated from it. Differencing twice from frame to frame would multiply the pixel noise about 900 times at 30 fps. Instead, for every frame the program takes that target's positions within ±0.2 s (13 frames) and fits a 4th-order polynomial by least squares, using the real frame times. The second derivative of that polynomial at the centre frame is the acceleration, and the first derivative is the velocity. The fit is centred, so it adds no time shift; each value is ready 0.2 s after its frame.</p>
+<table style="width:auto;margin:4pt auto"><thead><tr><th>Shaking frequency (Hz)</th><th>0.5</th><th>1</th><th>2</th><th>3</th><th>5</th></tr></thead>
+<tbody><tr><td>Amplitude kept at 30 fps</td><td class="num">1.00</td><td class="num">0.996</td><td class="num">0.949</td><td class="num">0.794</td><td class="num">0.219</td></tr></tbody></table>
+<p class="caption">Table 2: How much of a sinusoidal acceleration the calculation reproduces at 30 fps.</p>
+<p>Up to about 2 Hz the acceleration is reproduced within 5 %; faster shaking needs a higher frame rate. The value is <code>null</code>, never 0, when the window has a missing frame (<code>gap_in_window</code>) or reaches the start or end of the run (<code>edge</code>).</p>
+
+<h2 class="sec">4&nbsp;&nbsp; How the Tests Were Run</h2>
+<p>Before the building is ready, a flat test board stands in for it. The two references are fixed, and the four target markers sit in one strip that is moved by hand along a ruler.</p>
+<ul>
+<li><b>Board.</b> A large card on the floor holds REF_LEFT (ID 0) and REF_RIGHT (ID 1), 299 mm apart centre to centre. A ruler fixed beside the strip shows how far the targets moved.</li>
+<li><b>Targets.</b> BASE, FLOOR_1, FLOOR_2 and FLOOR_3 are glued in one strip on a smaller card, in the same plane as the references.</li>
+<li><b>Camera.</b> An iPhone rests on a fixed table above the board, looking straight down, and is not touched during a recording.</li>
+<li><b>Each recording.</b> About 2 s still for the zero, then the test action, then a few seconds still. The original video files are processed afterwards. The same five videos as in the first report were processed again with the acceleration calculation.</li>
+</ul>
+
+<h2 class="sec">5&nbsp;&nbsp; Tests Performed</h2>
+<p>Five recorded tests cover the module's promises: a sensible acceleration from known motion, a low noise floor when nothing moves, and no value without visible markers. In every test each target was either given an acceleration or written as null with a reason.</p>
+<table><thead><tr><th style="width:27mm">Test</th><th style="width:36mm">How it was done</th><th style="width:30mm">Peak |a| (m/s²)<br>BASE / F1 / F2 / F3</th><th>Result</th></tr></thead><tbody>
+<tr><td>Still<br>(415 frames)</td><td>Board left untouched for about 14 s</td><td>0.005 / 0.003 / 0.003 / 0.004</td><td>Noise floor 0.001–0.002 m/s² RMS; acceleration valid in all frames except the 0.2 s edges</td></tr>
+<tr><td>Known motion<br>(1153 frames)</td><td>Target strip slid by hand to ruler marks on both sides of zero, pausing at each</td><td>0.55 / 0.60 / 0.62 / 0.72</td><td>A speed-up pulse and a braking pulse at every push, flat in between; valid in 83 % (BASE) to 98 % (FLOOR_1) of frames</td></tr>
+<tr><td>Reference covered<br>(795 frames)</td><td>REF_LEFT covered for about 10 s, then REF_RIGHT for about 8 s</td><td>0.005 / 0.003 / 0.004 / 0.005</td><td>All accelerations null while a reference was hidden; noise level otherwise</td></tr>
+<tr><td>Floors covered<br>(647 frames)</td><td>A folder held over BASE and FLOOR_1, then over FLOOR_2 and FLOOR_3</td><td>0.007 / 0.026 / 0.061 / 0.097</td><td>Covered markers null; a small pulse at 2.1 s is the card being nudged (0.4–1.6 mm)</td></tr>
+<tr><td>Fast motion<br>(637 frames)</td><td>Strip shaken back and forth by hand</td><td>0.34 / 0.35 / 0.48 / 0.62</td><td><b>Weak point:</b> blurred frames are rejected, so 33–47 % of frames have no acceleration and the real peaks were higher than these</td></tr>
+</tbody></table>
+<p class="caption">Table 3: Recorded tests and acceleration results (original iPhone videos, 30 fps).</p>
+<p>The software is also covered by 25 automated tests on synthetic data with known answers, all passing. The six new acceleration tests cover noisy sinusoids at 1 and 2 Hz against the true acceleration, constant velocity (true <i>a</i> = 0), gaps and edges, no value before its window is complete, uneven frame times and the response values. In a full synthetic video the largest acceleration error was 0.014 m/s², against true peaks of 0.2–0.5 m/s².</p>
+
+<h2 class="sec">6&nbsp;&nbsp; Sample Outputs</h2>
+<h3>6.1&nbsp; Annotated Video</h3>
+<p>Each marker now shows its acceleration first, then its position. Green labels are valid values; red labels name why a value is missing.</p>
+<figure><div class="grid3"><img src="img/f_known.jpg"><img src="img/f_ref.jpg"><img src="img/f_floor.jpg"></div>
+<figcaption>Figure 2: Frames from the annotated output. Left: braking during a push, <i>a</i> from −0.14 m/s² (BASE) to −0.59 m/s² (FLOOR_3). Centre: a covered reference invalidates every target. Right: BASE and FLOOR_1 covered, the others stay valid.</figcaption></figure>
+
+<h3>6.2&nbsp; Calculated Acceleration</h3>
+<p>The plots are drawn directly from the <code>measurements.csv</code> files the program wrote. Red ticks are frames written as null, not 0.</p>
+<figure><img src="img/known_accel.png" style="width:100%">
+<figcaption>Figure 3: Known-motion test, acceleration of the four targets. Every push gives a positive and a negative pulse. The upper floors show slightly larger pulses because the strip turned a little (about 1.3°) while pushed by hand. BASE has longer gaps where the pushing hand covered it.</figcaption></figure>
+<figure><img src="img/fast_accel.png" style="width:100%">
+<figcaption>Figure 4: Fast-motion test. Only the slowing down near the turning points is measured; the fast swings themselves are gaps because the markers were blurred.</figcaption></figure>
+<figure><img src="img/known_disp.png" style="width:82%">
+<figcaption>Figure 5: Known-motion test, position (the input to the acceleration). Each stop is a flat step at the ruler mark.</figcaption></figure>
+
+<h3>6.3&nbsp; Example Record</h3>
+<p>One frame from the known-motion test, while the strip is being braked after a push. Numbers are rounded here.</p>
+<pre>{"type": "measurement", "schema_version": 1, "source": "cv",
+ "frame_id": 408, "t_ms": 13600.0,
+ "timing_basis": "video_timestamps", "status": "ok",
+ "markers": [
+  {"name": "BASE", "id": 10, "ax_m_s2": -0.143, "vx_mm_s": 41.6,
+   "accel_reason": "ok", "x_mm": 17.97, "valid": true},
+  {"name": "FLOOR_1", "id": 21, "ax_m_s2": -0.295, "vx_mm_s": 39.7,
+   "accel_reason": "ok", "x_mm": 20.17, "valid": true},
+  {"name": "FLOOR_2", "id": 22, "ax_m_s2": -0.443, "vx_mm_s": 37.7,
+   "accel_reason": "ok", "x_mm": 22.28, "valid": true},
+  {"name": "FLOOR_3", "id": 23, "ax_m_s2": -0.591, "vx_mm_s": 36.1,
+   "accel_reason": "ok", "x_mm": 24.32, "valid": true}
+ ],
+ "events": []}</pre>
+<p class="small">The fields <code>accel_valid</code> and <code>confidence</code> are left out here for width. The fields Module 4 already reads (<code>x_mm</code>, <code>valid</code>, <code>reason</code>) are unchanged; the acceleration fields are added beside them.</p>
+
+<h2 class="sec">7&nbsp;&nbsp; Progress</h2>
+<p>Module 3 is still about 70 % complete. The acceleration calculation is part of the core measurement software, which is finished and tested. Recorded-video testing stays at 70 %, because the comparison with an accelerometer is not done yet. Figure 6 shows each work package; the overall figure weights each package by its share of the effort (team estimate, unchanged from the first report).</p>
+<table class="bars"><tbody>
+<tr><td style="text-align:right">Design and documentation (10 %)</td><td><div class="bar"><i class="done" style="width:100%"></i></div></td><td><b>100 %</b></td></tr>
+<tr><td style="text-align:right">Markers and test board (10 %)</td><td><div class="bar"><i class="done" style="width:100%"></i></div></td><td><b>100 %</b></td></tr>
+<tr><td style="text-align:right">Core measurement + acceleration (30 %)</td><td><div class="bar"><i class="done" style="width:100%"></i></div></td><td><b>100 %</b></td></tr>
+<tr><td style="text-align:right">Recorded-video testing (15 %)</td><td><div class="bar"><i style="width:70%"></i></div></td><td><b>70 %</b></td></tr>
+<tr><td style="text-align:right">Lens calibration (10 %)</td><td><div class="bar"><i style="width:40%"></i></div></td><td><b>40 %</b></td></tr>
+<tr><td style="text-align:right">Live camera input (10 %)</td><td><div class="bar"><i style="width:20%"></i></div></td><td><b>20 %</b></td></tr>
+<tr><td style="text-align:right">Module 4 interface (10 %)</td><td><div class="bar"><i style="width:30%"></i></div></td><td><b>30 %</b></td></tr>
+<tr><td style="text-align:right">Integration on the building (5 %)</td><td><div class="bar"></div></td><td><b>0 %</b></td></tr>
+</tbody></table>
+<p class="caption">Figure 6: Progress per work package (light: finished, dark: in progress). Weighted total ≈ 70 %.</p>
+<table><thead><tr><th style="width:36mm">Work package</th><th>Done</th><th>Remaining</th></tr></thead><tbody>
+<tr><td>Design and documentation</td><td>Design document revised for acceleration (F22, Section 6), this report</td><td>–</td></tr>
+<tr><td>Markers and test board</td><td>Six markers printed and mounted; test board with ruler</td><td>Mounting on the building (part of integration)</td></tr>
+<tr><td>Core measurement + acceleration</td><td>Detection, quality, zero, scale, position; acceleration and velocity by local polynomial fit; loss events; trial files and plots; 25 automated tests</td><td>–</td></tr>
+<tr><td>Recorded-video testing</td><td>Five tests re-run with acceleration; noise floor and pulse shapes checked</td><td>Compare with an accelerometer; repeat the fast test at 60 fps with more light</td></tr>
+<tr><td>Lens calibration</td><td>Calibration prototype tested on the home pilot (reprojection error 0.68 px)</td><td>Move into the main program; calibrate the iPhone in the final video mode</td></tr>
+<tr><td>Live camera input</td><td>Annotated video output with acceleration labels</td><td>iPhone as a live camera on the Mac; raw video recording with timing</td></tr>
+<tr><td>Module 4 interface</td><td>Record format with acceleration fields; existing fields unchanged</td><td>Agree the data contract (show acceleration on the dashboard); live delivery</td></tr>
+<tr><td>Integration on the building</td><td>–</td><td>Markers on the floors; time sync with Module 2; camera on a separate table</td></tr>
+</tbody></table>
+<p class="caption">Table 4: What is done and what remains in each work package.</p>
+
+<h2 class="sec">8&nbsp;&nbsp; Next Steps</h2>
+<ol>
+<li><b>Check the acceleration against an accelerometer.</b> Tape a phone running an accelerometer app (e.g. phyphox) to the moving strip and film it at the same time. Compare the peaks and the pulse shapes.</li>
+<li><b>Module 2.</b> Compare with the IMUs on BASE, FLOOR_1 and FLOOR_3, using the same field name <code>ax_m_s2</code> and unit, and agree a common clock or time offset.</li>
+<li><b>Better capture for fast motion.</b> Use 60 fps, more light and a short exposure, so that fewer frames are blurred and the acceleration has fewer gaps.</li>
+<li><b>Module 4.</b> Agree that the dashboard shows acceleration as the main Module 3 quantity, then send each record live as one line of JSON.</li>
+<li><b>Module 1 and final check.</b> Put BASE on the lower base and FLOOR_1–3 on the floors, in one plane with the references on fixed supports. Repeat the still and known-motion tests on the building before the OFF/ON trials.</li>
+</ol>
+</body></html>
