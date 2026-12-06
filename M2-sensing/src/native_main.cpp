@@ -9,7 +9,17 @@ using namespace m2;
 
 int main(int argc, char** argv) {
     const char* path = argc > 1 ? argv[1] : "cycle_log.csv";
-    const bool one_sensor = argc > 2 && std::strcmp(argv[2], "one") == 0;  // demo setup
+    // Optional setup: "one" = only BASE (old demo), "two" = BASE + FLOOR_3 (two-IMU demo), else all four.
+    const char* setup = argc > 2 ? argv[2] : "all";
+    bool present[NUM_SENSORS] = {true, true, true, true};
+    if (std::strcmp(setup, "one") == 0) {
+        for (size_t i = 0; i < NUM_SENSORS; ++i) present[i] = (i == BASE);
+    } else if (std::strcmp(setup, "two") == 0) {
+        for (size_t i = 0; i < NUM_SENSORS; ++i) present[i] = (i == BASE || i == FLOOR_3);
+    } else {
+        setup = "all";
+    }
+    const bool all_sensors = std::strcmp(setup, "all") == 0;
 
     std::string json_path = path;
     size_t dot = json_path.rfind('.');
@@ -29,17 +39,18 @@ int main(int argc, char** argv) {
         mc.sensor[i].amp_counts  = amp[i];
         mc.sensor[i].seed        = 1000 + 111 * (uint32_t)i;
         mc.sensor[i].bias_counts = (int16_t)(100 + 25 * (int)i);
-        if (one_sensor && i != BASE) mc.sensor[i].present = false;
+        mc.sensor[i].present     = present[i];
     }
     MockCycleSource src(mc);
 
     PipelineConfig pc;
-    if (one_sensor) for (size_t i = 1; i < NUM_SENSORS; ++i) pc.enabled[i] = false;
+    for (size_t i = 0; i < NUM_SENSORS; ++i) pc.enabled[i] = present[i];
     CyclePipeline pipe(pc);
 
     StreamInfo si;
     si.sample_rate_hz = (int)(1000000 / period_us);
-    if (one_sensor) si.notes = "demo setup: only BASE is connected";
+    if (std::strcmp(setup, "one") == 0) si.notes = "demo setup: only BASE is connected";
+    if (std::strcmp(setup, "two") == 0) si.notes = "demo setup: two IMUs, BASE and FLOOR_3, one I2C bus each";
 
     std::fprintf(csv, "sequence,t_ms,sensor,ax_m_s2,valid,reason\n");
 
@@ -52,11 +63,16 @@ int main(int argc, char** argv) {
 
     for (uint32_t k = 0; k < cycles; ++k) {
         const uint64_t t = (uint64_t)k * period_us;
-        if (!one_sensor) {
+        if (all_sensors) {
             if (k == 800)  src.inject(FLOOR_1, MockFault::Saturate, 3);   // 4.0 s
             if (k == 1000) src.inject(FLOOR_3, MockFault::ReadError, 3);  // 5.0 s, too short to count as lost
             if (k == 1200) src.inject(STAGE,   MockFault::Disconnect);    // 6.0 s unplugged
             if (k == 1600) src.inject(STAGE,   MockFault::None);          // 8.0 s plugged back in
+        } else if (std::strcmp(setup, "two") == 0) {
+            if (k == 800)  src.inject(FLOOR_3, MockFault::Saturate, 3);   // 4.0 s
+            if (k == 1000) src.inject(BASE,    MockFault::ReadError, 3);  // 5.0 s, too short to count as lost
+            if (k == 1200) src.inject(FLOOR_3, MockFault::Disconnect);    // 6.0 s: one bus unplugged
+            if (k == 1600) src.inject(FLOOR_3, MockFault::None);          // 8.0 s plugged back in
         }
 
         const CycleOut o = pipe.process(src.read(t));

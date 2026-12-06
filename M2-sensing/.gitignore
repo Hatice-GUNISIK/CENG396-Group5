@@ -7,3 +7,7 @@
 *.ndjson
 *.csv
 *.png
+.venv/
+tmp/
+__pycache__/
+*.py[cod]

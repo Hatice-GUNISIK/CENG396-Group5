@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """STRATA Module 2 tools for the NDJSON stream.
 
+  python tools/m2_tools.py capture /dev/ttyUSB0 [--seconds 10] [--out file.ndjson]
+      records, then prints the summary and saves the plot; everything goes to M2-sensing/tmp,
+      named by date and time, and no file is ever overwritten
   python tools/m2_tools.py replay cycle_log.ndjson [--plot] [--save plot.png] [--metrics-out metrics.csv]
+      --plot writes the plot to M2-sensing/tmp/<recording>_plot.png (no window); --save picks another path
   python tools/m2_tools.py serve  cycle_log.ndjson [--host 0.0.0.0] [--port 5002] [--speed 1]
 """
 import argparse
 import csv
 import json
 import math
+import os
 import socket
 import statistics
 import sys
@@ -16,7 +21,23 @@ import time
 from collections import Counter
 
 IDS = ("BASE", "STAGE", "FLOOR_1", "FLOOR_3")
+TMP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tmp")  # M2-sensing/tmp
 REASONS = ("saturated", "read_error", "disconnected", "not_calibrated")
+
+
+def free_path(path):
+    """`path` if nothing is there yet, else path_1, path_2, ...: never overwrites a file."""
+    root, ext = os.path.splitext(path)
+    n = 1
+    while os.path.exists(path):
+        path = f"{root}_{n}{ext}"
+        n += 1
+    return path
+
+
+def tmp_path(name):
+    os.makedirs(TMP_DIR, exist_ok=True)
+    return free_path(os.path.join(TMP_DIR, name))
 
 
 # ---------------------------------------------------------------- loading
@@ -46,6 +67,18 @@ def load(path):
 
 
 # ---------------------------------------------------------------- analysis
+def never_connected(meas, sid):
+    """True if the slot is 'disconnected' in every cycle: no IMU fitted there (e.g. the two-IMU setup)."""
+    return all((c["by_id"].get(sid) or {}).get("reason", "absent") in ("disconnected", "absent")
+               for c in meas)
+
+
+def active_ids(meas):
+    """Slots that had a sensor at some point; all slots if none did."""
+    ids = [sid for sid in IDS if not never_connected(meas, sid)]
+    return ids or list(IDS)
+
+
 def timing(meas):
     seqs = [c["sequence"] for c in meas]
     ts = [c["t_ms"] for c in meas]
@@ -133,6 +166,9 @@ def report(meas, events, statuses):
     for sid in IDS:
         m = sensor_metrics(meas, sid, tm["period_ms"], t0)
         metrics[sid] = m
+        if never_connected(meas, sid):
+            print(f"{sid}: not connected in this recording")
+            continue
         why = {k: v for k, v in m["reasons"].items() if k != "ok"}
         print(f"{sid}: {m['valid']}/{m['cycles']} valid ({m['valid_pct']:.1f}%), "
               f"not valid because: {why or 'none'}")
@@ -161,7 +197,10 @@ def write_metrics(path, metrics):
 
 
 # ---------------------------------------------------------------- plot
-def plot(meas, events, period, save=None):
+def plot(meas, events, period, out):
+    """Draws the recording into the PNG file `out`; never opens a window."""
+    import matplotlib
+    matplotlib.use("Agg")                               # file output only
     import matplotlib.pyplot as plt                     # pip install matplotlib
     from matplotlib.patches import Patch
     t0 = meas[0]["t_ms"]
@@ -169,8 +208,9 @@ def plot(meas, events, period, save=None):
     colors = {"saturated": "tab:red", "read_error": "tab:orange",
               "disconnected": "tab:gray", "not_calibrated": "tab:blue"}
 
-    fig, axes = plt.subplots(len(IDS), 1, sharex=True, figsize=(11, 8), squeeze=False)
-    for ax, sid in zip(axes[:, 0], IDS):
+    ids = active_ids(meas)                              # leave out slots with no IMU fitted
+    fig, axes = plt.subplots(len(ids), 1, sharex=True, figsize=(11, 2 + 1.5 * len(ids)), squeeze=False)
+    for ax, sid in zip(axes[:, 0], ids):
         y = []
         for c in meas:
             x = c["by_id"].get(sid)
@@ -189,11 +229,9 @@ def plot(meas, events, period, save=None):
     axes[-1, 0].set_xlabel("time (s)")
     fig.legend(handles=[Patch(color=c, alpha=0.25, label=r) for r, c in colors.items()],
                loc="upper right", ncol=4)
-    if save:
-        fig.savefig(save, dpi=150)
-        print(f"saved {save}")
-    if "agg" not in plt.get_backend().lower():
-        plt.show()
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+    print(f"plot saved to {out}")
 
 
 def cmd_replay(args):
@@ -205,7 +243,9 @@ def cmd_replay(args):
     if args.metrics_out:
         write_metrics(args.metrics_out, metrics)
     if args.plot or args.save:
-        plot(meas, events, timing(meas)["period_ms"], args.save)
+        out = free_path(args.save) if args.save else \
+            tmp_path(os.path.splitext(os.path.basename(args.file))[0] + "_plot.png")
+        plot(meas, events, timing(meas)["period_ms"], out)
 
 
 # ---------------------------------------------------------------- serve
@@ -296,6 +336,8 @@ def cmd_serve(args):
 def cmd_capture(args):
     import serial  # python -m pip install pyserial
     n = skipped = 0
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    args.out = free_path(args.out) if args.out else tmp_path(f"kayit_{stamp}.ndjson")
     t_end = time.monotonic() + args.seconds if args.seconds else None
     print(f"capturing from {args.port} at {args.baud} baud to {args.out} (Ctrl+C to stop)")
     try:
@@ -323,6 +365,16 @@ def cmd_capture(args):
         pass
     print(f"\nsaved {n} lines to {args.out} ({skipped} skipped)")
 
+    # Recording done: summary and plot straight away, plot next to the recording.
+    meas, events, statuses = load(args.out)
+    if not meas:
+        print("no measurement records: is the measuring firmware (env esp32dev) on the board?")
+        return
+    print()
+    report(meas, events, statuses)
+    png = free_path(os.path.splitext(args.out)[0] + "_plot.png")
+    plot(meas, events, timing(meas)["period_ms"], png)
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
@@ -331,8 +383,9 @@ def main():
 
     rp = sub.add_parser("replay", help="summary, metrics and plot of a recording")
     rp.add_argument("file")
-    rp.add_argument("--plot", action="store_true")
-    rp.add_argument("--save", help="save the plot to this image file")
+    rp.add_argument("--plot", action="store_true",
+                    help="save a plot as PNG in M2-sensing/tmp/<recording>_plot.png")
+    rp.add_argument("--save", help="save the plot to this PNG file instead of M2-sensing/tmp")
     rp.add_argument("--metrics-out", help="write per-sensor metrics to this CSV file")
     rp.set_defaults(func=cmd_replay)
 
@@ -343,11 +396,12 @@ def main():
     sv.add_argument("--speed", type=float, default=1.0, help="1 = real time")
     sv.set_defaults(func=cmd_serve)
 
-    cp = sub.add_parser("capture", help="record the device's serial output")
+    cp = sub.add_parser("capture", help="record the serial output, then print the summary and save a plot")
     cp.add_argument("port", help="e.g. COM5")
     cp.add_argument("--baud", type=int, default=921600)
-    cp.add_argument("--out", default="capture.ndjson")
-    cp.add_argument("--seconds", type=float, default=0, help="stop after this long (0 = until Ctrl+C)")
+    cp.add_argument("--out", help="recording file (default M2-sensing/tmp/kayit_<date>_<time>.ndjson); "
+                                  "an existing file is never overwritten")
+    cp.add_argument("--seconds", type=float, default=10, help="stop after this long (0 = until Ctrl+C)")
     cp.set_defaults(func=cmd_capture)
     args = ap.parse_args()
     args.func(args)
