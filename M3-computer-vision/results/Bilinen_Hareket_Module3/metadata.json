@@ -107,7 +107,30 @@
     "reference_max_rotation_deg": 1.0,
     "reference_max_stretch_percent": 0.5,
     "max_edge_change_percent": 2.0,
-    "warn_percent": 3.0
+    "warn_percent": 3.0,
+    "accel_half_window_s": 0.2,
+    "accel_poly_order": 4
+  },
+  "acceleration": {
+    "method": "second derivative of a least-squares polynomial fitted to the displacement over +-accel_half_window_s around each frame",
+    "source": "camera displacement (not an accelerometer)",
+    "half_window_s": 0.2,
+    "poly_order": 4,
+    "nominal_fps": 30.0,
+    "frames_in_window": 13,
+    "gain_at_hz": {
+      "0.5": 1.0,
+      "1": 0.996,
+      "2": 0.949,
+      "3": 0.794,
+      "5": 0.219
+    },
+    "noise_m_s2": {
+      "BASE": 0.0018990458490036374,
+      "FLOOR_1": 0.0012461978459998822,
+      "FLOOR_2": 0.0008622971173639647,
+      "FLOOR_3": 0.0014585861381940747
+    }
   },
   "lens_correction": "none",
   "validated": false,

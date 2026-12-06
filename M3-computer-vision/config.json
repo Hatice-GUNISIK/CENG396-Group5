@@ -20,5 +20,8 @@
   "reference_max_rotation_deg": 1.0,
   "reference_max_stretch_percent": 0.5,
   "max_edge_change_percent": 2.0,
-  "warn_percent": 3.0
+  "warn_percent": 3.0,
+
+  "accel_half_window_s": 0.2,
+  "accel_poly_order": 4
 }

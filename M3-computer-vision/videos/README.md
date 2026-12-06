@@ -4,7 +4,7 @@ The five phone videos (tripod, markers on cardboard, moved by hand along a ruler
 Reference markers are D = 299 mm apart (centre to centre).
 
 GitHub does not play video files in the browser, so each test has a small GIF preview below
-(made from the program's annotated output, 3–4 frames per second). Click **Download** to get the original video.
+(made from the program's annotated output, 3–4 frames per second; it shows each marker's acceleration in m/s² and its position in mm). Click **Download** to get the original video.
 
 | Video | Test | Length |
 |---|---|---|
@@ -39,5 +39,9 @@ GitHub does not play video files in the browser, so each test has a small GIF pr
 From the `M3-computer-vision` folder:
 
     python track.py videos/Durgun_Module3.MOV --ref-mm 299 --zero-at 1 --save-video
+
+or all five at once, with plots:
+
+    ./make_annotated.sh
 
 Results go to `trials/<trial id>/` (not committed).

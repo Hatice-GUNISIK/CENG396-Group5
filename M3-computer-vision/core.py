@@ -27,6 +27,7 @@ def load_config(path):  # F01
         sign, low, high = cfg["x_sign"], cfg["sharpness_low"], cfg["sharpness_high"]
         dist = cfg["reference_distance_mm"]
         threshold = cfg["confidence_threshold"]
+        half, order = cfg["accel_half_window_s"], cfg["accel_poly_order"]
     except (OSError, ValueError, KeyError, AttributeError) as e:
         raise SetupError(f"Cannot use config {path}: {e!r}")
     if ref_count != 2:
@@ -45,6 +46,10 @@ def load_config(path):  # F01
         raise SetupError("confidence_threshold must be between 0 and 1.")
     if dist is not None and not (_is_number(dist) and dist > 0):
         raise SetupError("reference_distance_mm must be a positive number or null.")
+    if not (_is_number(half) and 0 < half <= 2):
+        raise SetupError("accel_half_window_s must be between 0 and 2 seconds.")
+    if order not in (2, 3, 4, 5, 6):
+        raise SetupError("accel_poly_order must be a whole number from 2 to 6.")
     return cfg
 
 
@@ -279,6 +284,114 @@ def displacements(det, zero, cfg):  # F12
     status = ref_reason if ref_reason != "ok" else (
         "ok" if all(m["valid"] for m in out) else "degraded")
     return out, status
+
+
+def fit_derivatives(t_s, x_mm, tc, order):
+    """Least-squares polynomial of `order` through (t_s, x_mm); its slope and curvature at tc.
+
+    Returns (velocity in mm/s, acceleration in mm/s^2). Real timestamps are used, so uneven
+    frame spacing is handled.
+    """
+    tau = np.asarray(t_s, float) - tc
+    h = max(np.abs(tau).max(), 1e-9)
+    coef = np.linalg.lstsq(np.vander(tau / h, order + 1, increasing=True), np.asarray(x_mm, float),
+                           rcond=None)[0]
+    return coef[1] / h, 2 * coef[2] / h ** 2
+
+
+def accel_response(cfg, fps, noise_mm=None, freqs_hz=(0.5, 1, 2, 3, 5)):
+    """What the acceleration filter does at a steady frame rate.
+
+    gain: measured / true amplitude for a sine at each frequency (1.0 = exact).
+    noise_m_s2: acceleration noise that a still position noise of noise_mm would give.
+    """
+    k = int(round(cfg["accel_half_window_s"] * fps))
+    t = np.arange(-k, k + 1) / fps
+    w = 2 * np.linalg.pinv(np.vander(t, cfg["accel_poly_order"] + 1, increasing=True))[2]
+    gain = {str(f): round(float(w @ np.cos(2 * np.pi * f * t) / -(2 * np.pi * f) ** 2), 3) for f in freqs_hz}
+    out = {"frames_in_window": 2 * k + 1, "gain_at_hz": gain}
+    if noise_mm is not None:
+        out["noise_m_s2"] = {n: float(v * np.sqrt((w ** 2).sum()) / 1000) for n, v in noise_mm.items()}
+    return out
+
+
+class AccelStream:
+    """Acceleration from displacement, frame by frame, with a fixed delay of accel_half_window_s.
+
+    For each frame, a polynomial (accel_poly_order) is fitted to that marker's displacement in
+    the frames within +-accel_half_window_s, and its second derivative is the acceleration.
+    A frame's value is ready once a frame later than its window has arrived (or at finish()).
+
+    The value is None, never 0, when it cannot be trusted:
+      gap_in_window   a frame inside the window has no valid displacement
+      edge            the window runs past the start or end of the recording
+      too_few_points  fewer frames than the fit needs
+    """
+
+    def __init__(self, cfg, names):
+        self.h = cfg["accel_half_window_s"]
+        self.order = cfg["accel_poly_order"]
+        self.min_points = cfg["accel_poly_order"] + 3
+        self.names = list(names)
+        self.t, self.x = [], {n: [] for n in self.names}
+        self.base, self.next = 0, 0          # list index 0 is frame number `base`
+
+    def push(self, t_ms, values):
+        """values: {name: x_mm or None}. Returns [(frame_number, {name: result})] now ready."""
+        self.t.append(t_ms / 1000)
+        for n in self.names:
+            self.x[n].append(values.get(n))
+        ready = []
+        while (self.next - self.base < len(self.t)
+               and self.t[-1] > self.t[self.next - self.base] + self.h + 1e-6):
+            ready.append((self.next, self._value(self.next - self.base, end=False)))
+            self.next += 1
+        self._trim()
+        return ready
+
+    def finish(self):
+        """Values for the frames still waiting (their window runs past the end)."""
+        ready = []
+        while self.next - self.base < len(self.t):
+            ready.append((self.next, self._value(self.next - self.base, end=True)))
+            self.next += 1
+        return ready
+
+    def _value(self, k, end):
+        tc, eps = self.t[k], 1e-6
+        if self.base == 0 and self.t[0] > tc - self.h + eps:
+            reason = "edge"
+        elif end and self.t[-1] < tc + self.h - eps:
+            reason = "edge"
+        else:
+            reason = None
+        idx = [j for j in range(len(self.t)) if abs(self.t[j] - tc) <= self.h + eps]
+        out = {}
+        for n in self.names:
+            xs = [self.x[n][j] for j in idx]
+            r = reason or ("gap_in_window" if any(v is None for v in xs) else
+                           "too_few_points" if len(xs) < self.min_points else "ok")
+            if r == "ok":
+                v, a = fit_derivatives([self.t[j] for j in idx], xs, tc, self.order)
+                out[n] = {"vx_mm_s": float(v), "ax_m_s2": float(a) / 1000, "accel_valid": True,
+                          "accel_reason": "ok"}
+            else:
+                out[n] = {"vx_mm_s": None, "ax_m_s2": None, "accel_valid": False, "accel_reason": r}
+        return out
+
+    def _trim(self):
+        """Forget frames no waiting frame's window can reach."""
+        if self.next - self.base >= len(self.t):
+            return
+        keep_from = self.t[self.next - self.base] - self.h - 1e-6
+        drop = 0
+        while drop < self.next - self.base and self.t[drop] < keep_from:
+            drop += 1
+        if drop:
+            del self.t[:drop]
+            for n in self.names:
+                del self.x[n][:drop]
+            self.base += drop
 
 
 class LossTracker:  # F13
