@@ -196,6 +196,76 @@ class Events(Base):
         self.assertEqual(got, [[], [], [], [], [], lost, [], back, []])
 
 
+class Acceleration(unittest.TestCase):
+    def setUp(self):
+        self.cfg = core.load_config(HERE / "config.json")
+        self.fps, self.h = 30.0, self.cfg["accel_half_window_s"]
+
+    def run_stream(self, t_s, x):
+        s = core.AccelStream(self.cfg, ["A"])
+        got = []
+        for ti, xi in zip(t_s, x):
+            got += s.push(ti * 1000, {"A": xi})
+        got += s.finish()
+        self.assertEqual([k for k, _ in got], list(range(len(t_s))), "one value per frame, in order")
+        return [v["A"] for _, v in got]
+
+    def test_sine_with_noise(self):
+        rng = np.random.default_rng(1)
+        t = np.arange(0, 6, 1 / self.fps)
+        for amp, f, tol in ((10, 1.0, 0.04), (5, 2.0, 0.10)):
+            x = amp * np.sin(2 * np.pi * f * t) + rng.normal(0, 0.05, t.size)
+            true = -amp * (2 * np.pi * f) ** 2 * np.sin(2 * np.pi * f * t) / 1000
+            out = self.run_stream(t, x)
+            errs = [abs(o["ax_m_s2"] - tr) for o, tr in zip(out, true) if o["accel_valid"]]
+            self.assertGreater(len(errs), t.size - 2 * self.h * self.fps - 2)
+            self.assertLess(max(errs), tol, f"{f} Hz, peak {abs(true).max():.2f} m/s2")
+
+    def test_constant_velocity_has_no_acceleration(self):
+        t = np.arange(0, 2, 1 / self.fps)
+        out = self.run_stream(t, 3 + 40 * t)
+        for o in out:
+            if o["accel_valid"]:
+                self.assertAlmostEqual(o["ax_m_s2"], 0, delta=1e-6)
+                self.assertAlmostEqual(o["vx_mm_s"], 40, delta=1e-6)
+
+    def test_gap_and_edges_are_null(self):
+        t = np.arange(0, 4, 1 / self.fps)
+        x = list(np.sin(t))
+        for k in (60, 61, 62):
+            x[k] = None
+        out = self.run_stream(t, x)
+        for k, o in enumerate(out):
+            if t[k] < self.h - 1e-6 or t[k] > t[-1] - self.h + 1e-6:
+                self.assertEqual(o["accel_reason"], "edge", k)
+            elif any(abs(t[k] - t[g]) <= self.h + 1e-6 for g in (60, 61, 62)):
+                self.assertEqual(o["accel_reason"], "gap_in_window", k)
+            else:
+                self.assertTrue(o["accel_valid"], k)
+            if not o["accel_valid"]:
+                self.assertIsNone(o["ax_m_s2"])
+
+    def test_value_waits_for_its_window(self):
+        s = core.AccelStream(self.cfg, ["A"])
+        for k in range(30):
+            ready = s.push(k * 1000 / self.fps, {"A": 0.0})
+            for j, _ in ready:
+                self.assertGreater(k / self.fps, j / self.fps + self.h, "released before its window was full")
+
+    def test_uneven_frame_times(self):
+        t = np.delete(np.arange(0, 4, 1 / self.fps), [40, 70, 71])   # dropped frames
+        x = 8 * np.sin(2 * np.pi * t)
+        out = self.run_stream(t, x)
+        true = -8 * (2 * np.pi) ** 2 * np.sin(2 * np.pi * t) / 1000
+        errs = [abs(o["ax_m_s2"] - tr) for o, tr in zip(out, true) if o["accel_valid"]]
+        self.assertLess(max(errs), 0.02)
+
+    def test_response_numbers(self):
+        r = core.accel_response(self.cfg, 30, {"A": 0.03})
+        self.assertGreater(r["gain_at_hz"]["2"], 0.9)
+        self.assertLess(r["noise_m_s2"]["A"], 0.01)
+
+
 class EndToEnd(unittest.TestCase):
     def test_video_to_files(self):
         old = os.getcwd()
@@ -231,6 +301,23 @@ class EndToEnd(unittest.TestCase):
                     self.assertTrue(m["valid"], (r["frame_id"], m))
                     worst = max(worst, abs(m["x_mm"] - syn.truth_mm(m["name"], t)))
         self.assertLess(worst, 0.25)
+        worst_a, checked, h = 0, 0, core.load_config(HERE / "config.json")["accel_half_window_s"]
+        for r, row in zip(recs, rows):
+            t = r["video_frame"] / syn.FPS
+            k = round(h * syn.FPS)          # frames on each side inside the window
+            near = lambda name: any(syn.hidden(name, t + d / syn.FPS) for d in range(-k, k + 1))
+            for m in r["markers"]:
+                if not m["valid"]:
+                    self.assertIsNone(m["ax_m_s2"])
+                if near("REF_RIGHT") or near(m["name"]):
+                    self.assertIsNone(m["ax_m_s2"], (r["frame_id"], m["name"]))
+                    self.assertEqual(row[m["name"] + "_ax_m_s2"], "")
+                true = syn.truth_accel_m_s2(m["name"], t - h)
+                if m["accel_valid"] and true is not None and syn.truth_accel_m_s2(m["name"], t) is not None:
+                    worst_a = max(worst_a, abs(m["ax_m_s2"] - syn.truth_accel_m_s2(m["name"], t)))
+                    checked += 1
+        self.assertGreater(checked, 300)
+        self.assertLess(worst_a, 0.1, "true peak is 0.5 m/s2 for BASE")
         self.assertEqual([(e["type"], e["id"]) for e in events],
                          [("marker_lost", 23), ("marker_recovered", 23),
                           ("marker_lost", 1), ("marker_recovered", 1)])

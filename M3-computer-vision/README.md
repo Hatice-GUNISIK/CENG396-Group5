@@ -1,7 +1,38 @@
-# Strata Module 3: marker displacement, demonstration version
+# Strata Module 3: marker acceleration from a camera, demonstration version
 
-Reads a recorded video, finds six ArUco markers, and saves signed horizontal displacement in mm.
+Reads a recorded video, finds six ArUco markers, tracks each target's horizontal position, and
+**calculates its acceleration (m/s²)** from that position. Displacement (mm) is still saved, as the
+step the acceleration is calculated from.
 **Status: working demonstration. Accuracy on real hardware has not been measured.**
+
+## How the acceleration is calculated
+
+1. Each frame gives the target's signed X position in mm (along the line from reference 0 to 1).
+2. For every frame, a 4th-order polynomial is fitted (least squares, real frame times) to that target's
+   positions in the frames within ±0.2 s (13 frames at 30 fps).
+3. The polynomial's second derivative at the frame is the acceleration; its first derivative is the velocity.
+4. If any frame in that window has no valid position, or the window runs past the start or end of the
+   video, the acceleration is `null` with a reason (`gap_in_window`, `edge`), never 0 or a guess.
+
+Settings in `config.json`: `accel_half_window_s` (0.2) and `accel_poly_order` (4). At 30 fps this gives:
+
+| Motion frequency | 0.5 Hz | 1 Hz | 2 Hz | 3 Hz | 5 Hz |
+|---|---|---|---|---|---|
+| Fraction of the true amplitude reported | 1.00 | 1.00 | 0.95 | 0.79 | 0.22 |
+
+So shaking up to about 2 Hz is reproduced; faster motion is smoothed out. A wider window gives less noise
+but cuts off lower frequencies; a narrower one the opposite. Each run's `metadata.json` lists this table
+and the acceleration noise expected from the still-period position noise.
+
+Records are written 0.2 s after their frame, because the window needs the frames after it.
+
+What limits it on real video: one invalid frame (motion blur, a hand over a marker) removes the
+acceleration for 13 frames around it. Fast swings are where blur happens, so their acceleration is often
+missing. Use 60 fps if the phone offers it, plenty of light, and a short exposure.
+
+Acceleration from a camera is not the same as an accelerometer reading. Compare it with Module 2's IMUs
+(same field name `ax_m_s2`, same unit), or tape a phone running an accelerometer app (e.g. phyphox) to
+the moving part as a reference.
 
 ## Setup (macOS / Linux, Python 3.9 or newer)
 
@@ -22,7 +53,11 @@ On Windows activate with `.venv\Scripts\activate`.
 
     python plot.py trials/<trial_id>
 
-Writes `plot.png` into the trial folder and prints the median value of every still period of 1 s or more.
+Writes `plot.png` (acceleration) and `plot_displacement.png` into the trial folder, and prints the peak
+and RMS acceleration and the median position of every still period of 1 s or more.
+
+To do several videos in one go (annotated video, data and plots): `./make_annotated.sh` (every
+`*_Module3.MOV` in `videos/`, else in `~/Downloads`) or `./make_annotated.sh path/to/video.MOV`.
 
 ## Use it with a phone video
 
@@ -44,14 +79,16 @@ marker plane); `--mm-per-px 0.5`. Other options: `python track.py --help`.
 
 | File | Content |
 |---|---|
-| `measurements.csv` | one row per frame; an invalid displacement is an **empty cell** |
-| `measurements.jsonl` | same data in the documented schema; invalid is `null`, plus `video_frame` and `source_t_ms` |
+| `measurements.csv` | one row per frame: per target `ax_m_s2`, `accel_reason`, `vx_mm_s`, `x_mm`, `valid`, `confidence`, `reason`; an invalid value is an **empty cell** |
+| `measurements.jsonl` | same data in the documented schema; each marker has `ax_m_s2`, `vx_mm_s`, `accel_valid`, `accel_reason` next to `x_mm`; invalid is `null` |
 | `events.jsonl` | `marker_lost` after 3 bad frames in a row, `marker_recovered` on return |
-| `metadata.json` | scale, zero, stationary noise, warnings, settings, versions |
-| `summary.json` | valid/invalid counts and range per target |
-| `annotated.mp4` | only with `--save-video` |
+| `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions |
+| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range |
+| `annotated.mp4` | only with `--save-video`; shows each target's acceleration and position |
+| `plot.png`, `plot_displacement.png` | after `python plot.py trials/<trial_id>` |
 
-Reasons: `ok`, `missing`, `ambiguous`, `low_quality`, `size_changed`, `reference_lost`, `reference_moved`.
+Acceleration reasons: `ok`, `gap_in_window`, `edge`, `too_few_points`.
+Displacement reasons: `ok`, `missing`, `ambiguous`, `low_quality`, `size_changed`, `reference_lost`, `reference_moved`.
 `size_changed`: one of the marker's four edges is more than `max_edge_change_percent` (2 %) longer or
 shorter than when zero was taken. This catches a partly covered marker, which is often still detected
 but with a wrong centre. Fast motion blur can also trigger it. With a tilted camera, markers that move

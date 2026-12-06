@@ -28,6 +28,15 @@ def truth_mm(name, t):
     return a * min(1.0, tau) * math.sin(2 * math.pi * 0.8 * tau - phase)
 
 
+def truth_accel_m_s2(name, t):
+    """True acceleration where the motion is a pure sine (from 1 s after the start of motion)."""
+    if name not in AMP or t < STILL_S + 1.0:
+        return None
+    a, phase = AMP[name]
+    w = 2 * math.pi * 0.8
+    return -a * w * w * math.sin(w * (t - STILL_S) - phase) / 1000
+
+
 def hidden(name, t):
     return name in HIDE and HIDE[name][0] <= t < HIDE[name][1]
 

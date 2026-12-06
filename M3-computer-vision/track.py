@@ -1,8 +1,12 @@
-"""Strata Module 3, demonstration version: measure marker displacement in a recorded video.
+"""Strata Module 3, demonstration version: marker acceleration (and displacement) from a recorded video.
+
+Acceleration is calculated from the tracked displacement, so each record is written about
+accel_half_window_s (0.2 s) after its frame.
 
 Keys in the window:  SPACE pause   Z take zero (model must be still)   Q quit
 """
 import argparse
+import collections
 import csv
 import datetime
 import json
@@ -90,8 +94,11 @@ def draw(img, det, cfg, results, message, t_ms):
         color = GREEN if d["usable"] else AMBER
         cv2.polylines(view, [d["corners"].round().astype(np.int32)], True, color, max(2, int(2 * k)))
         label = f"ID {i} {names[i]}"
-        if i in values and values[i]["valid"]:
-            label += f" {values[i]['x_mm']:+.1f} mm"
+        m = values.get(i)
+        if m and m.get("accel_valid"):
+            label += f" a {m['ax_m_s2']:+.2f} m/s2"
+        elif m and m["valid"]:
+            label += f" x {m['x_mm']:+.1f} mm"
         x, y = d["corners"].min(axis=0)
         text(label, (int(x), int(y - 10 * k)), color, 0.65)
     y = int(40 * k)
@@ -101,11 +108,17 @@ def draw(img, det, cfg, results, message, t_ms):
                        for n, i in names_first(cfg)]
     for m in rows:
         y += int(34 * k)
+        label = f"{m['name']} (ID {m['id']}): "
         if m["valid"]:
-            text(f"{m['name']} (ID {m['id']}): {m['x_mm']:+.2f} mm", (int(15 * k), y), GREEN)
+            if m.get("accel_valid"):
+                acc, color = f"a {m['ax_m_s2']:+.3f} m/s2", GREEN
+            elif m.get("accel_reason"):
+                acc, color = f"a -- ({m['accel_reason']})", AMBER
+            else:
+                acc, color = "", GREEN
+            text(f"{label}{acc}   x {m['x_mm']:+.2f} mm", (int(15 * k), y), color)
         else:
-            text(f"{m['name']} (ID {m['id']}): {m['reason'].upper()}", (int(15 * k), y),
-                 GREEN if m["reason"] == "seen" else RED)
+            text(label + m["reason"].upper(), (int(15 * k), y), GREEN if m["reason"] == "seen" else RED)
     return view
 
 
@@ -122,7 +135,11 @@ class TrialLog:  # F16, F17, F20
             raise SetupError(f"{self.dir} already exists. Choose another --trial-id.")
         self.trial_id, self.cfg, self.t0, self.count = trial_id, cfg, None, 0
         self.stats = {n: {"valid": 0, "invalid": 0, "min_mm": None, "max_mm": None,
-                          "invalid_reasons": {}} for n in cfg["targets"]}
+                          "invalid_reasons": {},
+                          "accel": {"valid": 0, "invalid": 0, "min_m_s2": None, "max_m_s2": None,
+                                    "peak_abs_m_s2": None, "rms_m_s2": None, "invalid_reasons": {}}}
+                      for n in cfg["targets"]}
+        self.sumsq = {n: 0.0 for n in cfg["targets"]}
         self.write_json("metadata.json", meta)
         self.jsonl = open(self.dir / "measurements.jsonl", "w", encoding="utf-8")
         self.events = open(self.dir / "events.jsonl", "w", encoding="utf-8")
@@ -130,7 +147,8 @@ class TrialLog:  # F16, F17, F20
         self.csv = csv.writer(self.csv_file)
         head = ["frame_id", "video_frame", "t_ms", "source_t_ms", "status"]
         for n in cfg["targets"]:
-            head += [f"{n}_x_mm", f"{n}_valid", f"{n}_confidence", f"{n}_reason"]
+            head += [f"{n}_ax_m_s2", f"{n}_accel_reason", f"{n}_vx_mm_s",
+                     f"{n}_x_mm", f"{n}_valid", f"{n}_confidence", f"{n}_reason"]
         self.csv.writerow(head + ["events"])
 
     def write_json(self, name, data):
@@ -147,9 +165,10 @@ class TrialLog:  # F16, F17, F20
         self.jsonl.write(json.dumps(rec, allow_nan=False) + "\n")
         row = [frame_id, video_frame, f"{t:.3f}", f"{source_t:.3f}", status]
         for m in results:
-            # An invalid displacement is an EMPTY cell, so it can never be read as 0 mm.
-            row += ["" if m["x_mm"] is None else f"{m['x_mm']:.4f}", int(m["valid"]),
-                    f"{m['confidence']:.3f}", m["reason"]]
+            # An invalid value is an EMPTY cell, so it can never be read as 0.
+            cell = lambda v, f: "" if v is None else f % v
+            row += [cell(m["ax_m_s2"], "%.5f"), m["accel_reason"], cell(m["vx_mm_s"], "%.3f"),
+                    cell(m["x_mm"], "%.4f"), int(m["valid"]), f"{m['confidence']:.3f}", m["reason"]]
             s = self.stats[m["name"]]
             if m["valid"]:
                 s["valid"] += 1
@@ -158,6 +177,16 @@ class TrialLog:  # F16, F17, F20
             else:
                 s["invalid"] += 1
                 s["invalid_reasons"][m["reason"]] = s["invalid_reasons"].get(m["reason"], 0) + 1
+            a, sa = m["ax_m_s2"], s["accel"]
+            if m["accel_valid"]:
+                sa["valid"] += 1
+                sa["min_m_s2"] = a if sa["min_m_s2"] is None else min(sa["min_m_s2"], a)
+                sa["max_m_s2"] = a if sa["max_m_s2"] is None else max(sa["max_m_s2"], a)
+                sa["peak_abs_m_s2"] = max(sa["peak_abs_m_s2"] or 0.0, abs(a))
+                self.sumsq[m["name"]] += a * a
+            else:
+                sa["invalid"] += 1
+                sa["invalid_reasons"][m["accel_reason"]] = sa["invalid_reasons"].get(m["accel_reason"], 0) + 1
         self.csv.writerow(row + [";".join(f"{e['type']}:{e['id']}" for e in events)])
         for e in events:
             self.events.write(json.dumps(e, allow_nan=False) + "\n")
@@ -168,6 +197,9 @@ class TrialLog:  # F16, F17, F20
     def close(self, reason):
         for f in (self.jsonl, self.events, self.csv_file):
             f.close()
+        for n, s in self.stats.items():
+            if s["accel"]["valid"]:
+                s["accel"]["rms_m_s2"] = math.sqrt(self.sumsq[n] / s["accel"]["valid"])
         summary = {"stop_reason": reason, "frames_measured": self.count, "targets": self.stats}
         self.write_json("summary.json", summary)
         return summary
@@ -204,9 +236,33 @@ def run(args):  # F21
     trial_id = args.trial_id or datetime.datetime.now().strftime("trial_%Y%m%d_%H%M%S")
     timing = "declared_constant_fps" if args.assume_fps else "video_timestamps"
     detector = core.make_detector(cfg)
+    fps = args.assume_fps or nominal_fps(args.video)
     state, capture, zero, log, writer = "waiting", None, None, None, None
     losses, notice, reason, paused = core.LossTracker(cfg), "", "end_of_video", False
+    accel, pending = core.AccelStream(cfg, cfg["targets"]), collections.deque()
     win = "Strata Module 3"
+
+    def save_frame(view):
+        nonlocal writer
+        if not (args.save_video and log):
+            return
+        if writer is None:
+            writer = cv2.VideoWriter(str(log.dir / "annotated.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), fps,
+                                     (view.shape[1], view.shape[0]))
+            if not writer.isOpened():
+                print("WARNING: cannot save annotated video; measuring continues.")
+        writer.write(view)
+
+    def release(ready):
+        """Frames whose acceleration is now known: write their record and annotated frame."""
+        for _, acc in ready:
+            p = pending.popleft()
+            for m in p["results"]:
+                m.update(acc[m["name"]])
+            log.append(p["idx"], p["t"], timing, p["results"], p["status"],
+                       lambda fid, ms, det=p["det"]: losses.update(det, fid, ms))
+            if args.save_video:
+                save_frame(draw(p["img"], p["det"], cfg, p["results"], p["message"], p["t"]))
 
     try:
         for idx, t, img in frames(args.video, args.assume_fps):
@@ -218,9 +274,10 @@ def run(args):  # F21
             if state == "measuring":
                 core.check_size(det, zero, cfg)
                 results, status = core.displacements(det, zero, cfg)
-                log.append(idx, t, timing, results, status,
-                           lambda fid, ms: losses.update(det, fid, ms))
                 message = f"MEASURING ({status})"
+                pending.append({"idx": idx, "t": t, "results": results, "status": status, "det": det,
+                                "img": img if args.save_video else None, "message": message})
+                release(accel.push(t, {m["name"]: m["x_mm"] for m in results}))
             elif state == "zeroing":
                 message = f"ZEROING {len(capture.samples)}/{cfg['zero_samples']} - keep still"
                 try:
@@ -231,6 +288,14 @@ def run(args):  # F21
                             "trial_id": trial_id, "video": str(Path(args.video).resolve()),
                             "image_size": [img.shape[1], img.shape[0]], "timing_basis": timing,
                             "scale": scale_info, "zero": zero, "warnings": warns, "config": cfg,
+                            "acceleration": {
+                                "method": "second derivative of a least-squares polynomial fitted to "
+                                          "the displacement over +-accel_half_window_s around each frame",
+                                "source": "camera displacement (not an accelerometer)",
+                                "half_window_s": cfg["accel_half_window_s"],
+                                "poly_order": cfg["accel_poly_order"],
+                                "nominal_fps": fps,
+                                **core.accel_response(cfg, fps, zero["noise_mm"])},
                             "lens_correction": "none", "validated": False,
                             "note": "Demonstration output. Accuracy has not been validated.",
                             "versions": {"python": platform.python_version(),
@@ -249,15 +314,8 @@ def run(args):  # F21
 
             if args.save_video or not args.no_window:
                 view = draw(img, det, cfg, results, message, t)
-                if args.save_video and log:
-                    if writer is None:
-                        path = str(log.dir / "annotated.mp4")
-                        fps = args.assume_fps or nominal_fps(args.video)
-                        writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), fps,
-                                                 (img.shape[1], img.shape[0]))
-                        if not writer.isOpened():
-                            print("WARNING: cannot save annotated video; measuring continues.")
-                    writer.write(view)
+                if results is None:            # measured frames are saved later by release()
+                    save_frame(view)
                 if not args.no_window:
                     cv2.imshow(win, fit(view)[0])
                     while True:
@@ -278,12 +336,21 @@ def run(args):  # F21
         reason = f"error: {e}" if not isinstance(e, KeyboardInterrupt) else "user_stop"
         raise
     finally:
+        if log and not reason.startswith("error"):
+            release(accel.finish())    # the last frames: their window runs past the end
         summary = log.close(reason) if log else None
         if writer:
             writer.release()
         if not args.no_window:
             cv2.destroyAllWindows()
     print(f"Saved to {log.dir}")
+    print("Acceleration (from camera displacement):")
+    for n, s in summary["targets"].items():
+        a = s["accel"]
+        span = ("no valid data" if a["valid"] == 0 else
+                f"{a['min_m_s2']:+.3f} to {a['max_m_s2']:+.3f} m/s2, RMS {a['rms_m_s2']:.3f}")
+        print(f"  {n}: {a['valid']} valid, {a['invalid']} invalid, {span}")
+    print("Displacement:")
     for n, s in summary["targets"].items():
         span = "no valid data" if s["valid"] == 0 else f"{s['min_mm']:+.2f} to {s['max_mm']:+.2f} mm"
         print(f"  {n}: {s['valid']} valid, {s['invalid']} invalid, {span}")
