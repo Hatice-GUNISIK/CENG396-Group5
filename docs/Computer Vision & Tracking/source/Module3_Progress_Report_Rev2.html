@@ -16,7 +16,7 @@
   <div class="small"><b>Instructor:</b> Erkan Zergeroğlu</div>
 </div>
 
-<div class="note"><b>Summary.</b> After the demonstrations, the instructor asked that the acceleration be obtained by our own calculation, with displacement no longer the main focus. Module 3 now calculates the <b>horizontal acceleration (m/s²)</b> of the base and the three floors from the marker positions it tracks. It writes the acceleration in every record, shows it on the annotated video and plots it for every run. The five recorded tests were processed again: the still noise is 0.001–0.002 m/s² RMS, and the known-motion pushes give clear pulses of 0.5–0.7 m/s². The automated suite grew from 19 to 25 tests, all passing. The calculated acceleration has <b>not yet been compared with an accelerometer</b>; that comparison is the next check (Section 8). The module is still about 70 % complete.</div>
+<div class="note"><b>Summary.</b> After the demonstrations, the instructor asked that the acceleration be obtained by our own calculation, with displacement no longer the main focus. Module 3 now calculates the <b>horizontal acceleration (m/s²)</b> of the base and the three floors from the marker positions it tracks. It writes the acceleration in every record, shows it on the annotated video and plots it for every run. The five recorded tests were processed again: the still noise is 0.001–0.002 m/s² RMS, and the known-motion pushes give clear pulses of 0.5–0.7 m/s². The automated suite grew from 19 to 25 tests, all passing. The calculated acceleration has <b>not yet been compared with an accelerometer</b>; that comparison is the next check (Section 7).</div>
 <p class="small"><i>This revision supersedes the displacement-focused report (<code>Module3_Progress_Report.pdf</code>), which is kept unchanged for reference.</i></p>
 
 <h2 class="sec">1&nbsp;&nbsp; Module 3 Inputs and Outputs</h2>
@@ -100,32 +100,7 @@
  "events": []}</pre>
 <p class="small">The fields <code>accel_valid</code> and <code>confidence</code> are left out here for width. The fields Module 4 already reads (<code>x_mm</code>, <code>valid</code>, <code>reason</code>) are unchanged; the acceleration fields are added beside them.</p>
 
-<h2 class="sec">7&nbsp;&nbsp; Progress</h2>
-<p>Module 3 is still about 70 % complete. The acceleration calculation is part of the core measurement software, which is finished and tested. Recorded-video testing stays at 70 %, because the comparison with an accelerometer is not done yet. Figure 6 shows each work package; the overall figure weights each package by its share of the effort (team estimate, unchanged from the first report).</p>
-<table class="bars"><tbody>
-<tr><td style="text-align:right">Design and documentation (10 %)</td><td><div class="bar"><i class="done" style="width:100%"></i></div></td><td><b>100 %</b></td></tr>
-<tr><td style="text-align:right">Markers and test board (10 %)</td><td><div class="bar"><i class="done" style="width:100%"></i></div></td><td><b>100 %</b></td></tr>
-<tr><td style="text-align:right">Core measurement + acceleration (30 %)</td><td><div class="bar"><i class="done" style="width:100%"></i></div></td><td><b>100 %</b></td></tr>
-<tr><td style="text-align:right">Recorded-video testing (15 %)</td><td><div class="bar"><i style="width:70%"></i></div></td><td><b>70 %</b></td></tr>
-<tr><td style="text-align:right">Lens calibration (10 %)</td><td><div class="bar"><i style="width:40%"></i></div></td><td><b>40 %</b></td></tr>
-<tr><td style="text-align:right">Live camera input (10 %)</td><td><div class="bar"><i style="width:20%"></i></div></td><td><b>20 %</b></td></tr>
-<tr><td style="text-align:right">Module 4 interface (10 %)</td><td><div class="bar"><i style="width:30%"></i></div></td><td><b>30 %</b></td></tr>
-<tr><td style="text-align:right">Integration on the building (5 %)</td><td><div class="bar"></div></td><td><b>0 %</b></td></tr>
-</tbody></table>
-<p class="caption">Figure 6: Progress per work package (light: finished, dark: in progress). Weighted total ≈ 70 %.</p>
-<table><thead><tr><th style="width:36mm">Work package</th><th>Done</th><th>Remaining</th></tr></thead><tbody>
-<tr><td>Design and documentation</td><td>Design document revised for acceleration (F22, Section 6), this report</td><td>–</td></tr>
-<tr><td>Markers and test board</td><td>Six markers printed and mounted; test board with ruler</td><td>Mounting on the building (part of integration)</td></tr>
-<tr><td>Core measurement + acceleration</td><td>Detection, quality, zero, scale, position; acceleration and velocity by local polynomial fit; loss events; trial files and plots; 25 automated tests</td><td>–</td></tr>
-<tr><td>Recorded-video testing</td><td>Five tests re-run with acceleration; noise floor and pulse shapes checked</td><td>Compare with an accelerometer; repeat the fast test at 60 fps with more light</td></tr>
-<tr><td>Lens calibration</td><td>Calibration prototype tested on the home pilot (reprojection error 0.68 px)</td><td>Move into the main program; calibrate the iPhone in the final video mode</td></tr>
-<tr><td>Live camera input</td><td>Annotated video output with acceleration labels</td><td>iPhone as a live camera on the Mac; raw video recording with timing</td></tr>
-<tr><td>Module 4 interface</td><td>Record format with acceleration fields; existing fields unchanged</td><td>Agree the data contract (show acceleration on the dashboard); live delivery</td></tr>
-<tr><td>Integration on the building</td><td>–</td><td>Markers on the floors; time sync with Module 2; camera on a separate table</td></tr>
-</tbody></table>
-<p class="caption">Table 4: What is done and what remains in each work package.</p>
-
-<h2 class="sec">8&nbsp;&nbsp; Next Steps</h2>
+<h2 class="sec">7&nbsp;&nbsp; Next Steps</h2>
 <ol>
 <li><b>Check the acceleration against an accelerometer.</b> Tape a phone running an accelerometer app (e.g. phyphox) to the moving strip and film it at the same time. Compare the peaks and the pulse shapes.</li>
 <li><b>Module 2.</b> Compare with the IMUs on BASE, FLOOR_1 and FLOOR_3, using the same field name <code>ax_m_s2</code> and unit, and agree a common clock or time offset.</li>
