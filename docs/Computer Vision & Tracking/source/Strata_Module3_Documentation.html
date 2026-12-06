@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Strata – Module 3 Documentation (Revision 2)</title>
+<link rel="stylesheet" href="style.css">
+<style>@page { @top-right { content: "Module 3 Documentation · CENG 396"; } }</style>
+</head><body>
+
+<div class="title">
+  <div class="brand">STRATA</div>
+  <div class="motto">WE BUILD SAFETY, NOT ASSUMPTIONS.</div>
+  <hr>
+  <h1>Module 3 Software Documentation</h1>
+  <h2>Computer Vision &amp; Motion Tracking</h2>
+  <div class="small">Active Base Stabilization and Real-Time Structural Digital Twin</div>
+  <div class="small">CENG 396 · Group 5 · 4 November 2026 · Revision 2: 7 December 2026</div>
+  <div class="small"><b>Instructor:</b> Erkan Zergeroğlu</div>
+</div>
+
+<h2 class="sec">1&nbsp;&nbsp; Purpose and Scope</h2>
+<p>Module 3 uses a fixed external camera and printed markers to measure the horizontal motion of the lower base and the three building floors. <b>Its main output is the horizontal acceleration of each target in m/s².</b> Module 3 calculates the acceleration from the marker positions it tracks across video frames. The signed X displacement in millimetres is the intermediate quantity. It is still logged with every record, and Module 4 receives both with the same timestamps.</p>
+<p>This document specifies the software design: function responsibilities, inputs and outputs. Motor control belongs to Module 1, inertial sensing (IMU accelerometers) to Module 2, and dashboard visualization and final comparison metrics to Module 4.</p>
+<div class="note new"><b>Revision 2 – acceleration as the main output.</b> After the module demonstrations, the instructor asked that the acceleration be obtained by our own calculation, with displacement no longer the main focus. This revision adds function F22 (acceleration calculation), Section 6 (method, frequency response, limits), acceleration fields in the record, and acceleration tests. The acceleration is calculated from camera positions. It is not measured by an accelerometer, and it has not yet been compared with one (Section 6.4).</div>
+<div class="note"><b>Design status and independence.</b> F01–F21 are the original design. The program in <code>M3-computer-vision/</code> follows it, with some functions merged. F22 is implemented as <code>fit_derivatives</code> and <code>AccelStream</code> in <code>core.py</code>. Module 3 runs without live inputs from Modules 1, 2 or 4, using a test board or recorded video and a local output log.</div>
+
+<h2 class="sec">2&nbsp;&nbsp; Inputs and Outputs</h2>
+<p>Figure 1 summarizes the module boundary: what Module 3 receives, what it produces, and where its results are used.</p>
+<figure><img src="io.svg" style="width:100%">
+<figcaption style="text-align:center">Figure 1: Module 3 input–output diagram (revision 2). Output A now carries the calculated acceleration as the main quantity, with velocity and position alongside.</figcaption></figure>
+
+<h2 class="sec">3&nbsp;&nbsp; Software Functions: Setup and Capture</h2>
+<p>F01–F22 identify Python functions. Each entry specifies its inputs, outputs and behaviour. Setup errors stop the trial before measurement begins.</p>
+<table><thead><tr><th>Function</th><th>Inputs, outputs, and behaviour</th></tr></thead><tbody>
+<tr><td class="fn"><b>F01</b><code>load_config</code></td><td><b>In:</b> JSON path. <b>Out:</b> validated <code>Config</code>.<br><b>Action:</b> Validate the source mode and path, unique marker IDs, sign, thresholds, output paths, enabled options and the acceleration settings (<code>accel_half_window_s</code> in (0, 2] s, <code>accel_poly_order</code> 2–6). Reject bad fields with <code>ConfigError</code>. Preserve settings for the trial log.</td></tr>
+<tr><td class="fn"><b>F02</b><code>load_calibration</code></td><td><b>In:</b> File path, config. <b>Out:</b> <code>Calibration</code>.<br><b>Action:</b> Load camera matrix <i>K</i>, distortion coefficients, image size, calibration ID and physical scale. Reject non-finite values or malformed dimensions. Tracking requires a positive scale.</td></tr>
+<tr><td class="fn"><b>F03</b><code>calibrate_camera</code></td><td><b>In:</b> Board images and geometry, error limits, output path. <b>Out:</b> calibration file and fit errors.<br><b>Action:</b> Detect and refine board corners and solve the camera parameters. Reject mixed image sizes, too few usable views, or excessive reprojection error. Keep earlier valid files on failure.</td></tr>
+<tr><td class="fn"><b>F04</b><code>estimate_scale</code></td><td><b>In:</b> Valid reference samples, known horizontal distance <i>D</i>, calibration/output path. <b>Out:</b> updated scale and spread.<br><b>Action:</b> Compute <i>s<sub>k</sub></i> = <i>D</i>/|<i>u<sub>R</sub></i> − <i>u<sub>L</sub></i>|. Save the median mm/pixel scale and the population standard deviation. Reject a non-positive distance or near-zero separation.</td></tr>
+<tr><td class="fn"><b>F05</b><code>open_source</code></td><td><b>In:</b> Live camera index or replay path and settings. <b>Out:</b> <code>SourceHandle</code>.<br><b>Action:</b> Open the capture and record the actual image size and reported frame rate. Replay timing uses a saved sidecar, valid video timestamps, or an explicitly declared constant frame rate. Fail if unusable.</td></tr>
+<tr><td class="fn"><b>F06</b><code>read_frame</code></td><td><b>In:</b> Source handle. <b>Out:</b> <code>FramePacket</code>, failure, or EOF.<br><b>Action:</b> Return the BGR image, an increasing frame ID, source time and timing basis. Reject invalid or non-increasing times; never fabricate a frame. Correct timestamps matter: the acceleration uses the real frame times.</td></tr>
+<tr><td class="fn"><b>F07</b><code>prepare_frame</code></td><td><b>In:</b> Frame and matching calibration. <b>Out:</b> undistorted grayscale image.<br><b>Action:</b> Check the image size, convert to grayscale and correct distortion using the stored <i>K</i>. Cache correction maps. A size mismatch raises <code>CalibrationError</code>.</td></tr>
+</tbody></table>
+
+<h3>3.1&nbsp; Configuration and Basic Types</h3>
+<p class="small">Marker map: reference IDs 0/1, BASE 10, FLOOR_1–3 IDs 21–23; dictionary <code>DICT_4X4_50</code>. <code>FramePacket</code> contains <code>frame_id</code>, a uint8 BGR image <i>H</i>×<i>W</i>×3, <code>source_t_ms</code> and <code>timing_basis</code>. Initial settings: 30 zeroing samples within 150 frames, loss threshold 3 frames, confidence threshold 0.5. Acceleration settings: half window <i>h</i> = 0.2 s and polynomial order 4 (Section 6). All settings are saved with the trial.</p>
+
+<h2 class="sec">4&nbsp;&nbsp; Software Functions: Tracking, Measurement and Acceleration</h2>
+<p>All positions below are computed in the undistorted image. Fixed references and moving targets must be approximately front-facing and in a common measurement plane. The initial stationary scene defines zero.</p>
+<table><thead><tr><th>Function</th><th>Inputs, outputs, and behaviour</th></tr></thead><tbody>
+<tr><td class="fn"><b>F08</b><code>detect_markers</code></td><td><b>In:</b> Grayscale frame, dictionary and ID map. <b>Out:</b> <code>DetectionMap</code> and diagnostics.<br><b>Action:</b> Detect ArUco IDs and corners, refine the corners and average them for each centre. Exclude unknown IDs and mark duplicate expected IDs as ambiguous.</td></tr>
+<tr><td class="fn"><b>F09</b><code>score_detection</code></td><td><b>In:</b> Image, detection, quality settings. <b>Out:</b> confidence <i>q</i>, usable flag, reason.<br><b>Action:</b> Check that the corners are finite, in bounds and convex, and that the area is large enough. Evaluate sharpness and shape. Missing or ambiguous markers have <i>q</i> = 0. Blurred markers are unusable, which affects the acceleration (Section 6.3).</td></tr>
+<tr><td class="fn"><b>F10</b><code>capture_zero</code></td><td><b>In:</b> Stationary samples, calibration/config. <b>Out:</b> <code>ZeroState</code>.<br><b>Action:</b> Require both references and all four targets. Save the median relative centres <i>z<sub>i</sub></i> after enough complete frames; their spread must pass the stationary-noise limit.</td></tr>
+<tr><td class="fn"><b>F11</b><code>resolve_reference</code></td><td><b>In:</b> Current reference detections and quality. <b>Out:</b> usable flag, reference axis, confidence.<br><b>Action:</b> Use both references only if both pass F09; otherwise report the reference as unavailable. Never reuse a stale reference.</td></tr>
+<tr><td class="fn"><b>F12</b><code>compute_displacements</code></td><td><b>In:</b> Detections, quality, reference, zero, scale and sign. <b>Out:</b> four target positions <i>x<sub>i</sub></i>(<i>t</i>) in mm.<br><b>Action:</b> Apply the displacement formula below. Missing or poor targets, or unusable references, give null, confidence 0 and valid = false. Never interpolate or hold a value. This position series is the input to F22.</td></tr>
+<tr><td class="fn"><b>F22</b><code>compute_acceleration</code><br><span class="small">(new; <code>AccelStream</code>)</span></td><td><b>In:</b> The F12 positions and frame times within ±<i>h</i> of a frame, the half window <i>h</i> and the polynomial order <i>p</i>. <b>Out:</b> per target <code>ax_m_s2</code>, <code>vx_mm_s</code>, <code>accel_valid</code>, <code>accel_reason</code>.<br><b>Action:</b> Fit a least-squares polynomial of order <i>p</i> to the positions in the window, using the real timestamps. Report its second derivative at the centre as the acceleration and its first derivative as the velocity. Give null when the window is not complete: <code>gap_in_window</code>, <code>edge</code> or <code>too_few_points</code>. The output for a frame is released once its window has closed, a fixed delay of <i>h</i>.</td></tr>
+<tr><td class="fn"><b>F13</b><code>update_tracking</code></td><td><b>In:</b> Quality map, previous state, frame and time, threshold. <b>Out:</b> new state and events.<br><b>Action:</b> Count consecutive unusable detections per ID. Emit a loss event once at the threshold and a recovery event once on return. Reference failure alone must not increment visible target counters.</td></tr>
+<tr><td class="fn"><b>F14</b><code>build_record</code></td><td><b>In:</b> Frame, four results with acceleration, events, trial context. <b>Out:</b> validated <code>FrameRecord</code>.<br><b>Action:</b> Compute the elapsed time. Enforce target order, finite values and valid/null consistency for both position and acceleration. Status precedence: reference_lost, degraded, ok.</td></tr>
+<tr><td class="fn"><b>F15</b><code>make_mock_records</code></td><td><b>In:</b> Times, amplitudes, frequency, loss windows. <b>Out:</b> synthetic record iterator.<br><b>Action:</b> Generate <i>x<sub>i</sub></i> = <i>A<sub>i</sub></i> sin(2π<i>ft</i>), with the known true acceleration −<i>A<sub>i</sub></i>(2π<i>f</i>)² sin(2π<i>ft</i>), and the configured losses. Label the source <code>cv_mock</code>.</td></tr>
+</tbody></table>
+<p class="eq"><i>x<sub>i</sub></i>(<i>t</i>) = σ <i>s</i> [ (<i>u<sub>i</sub></i>(<i>t</i>) − <i>u<sub>r</sub></i>(<i>t</i>)) − <i>z<sub>i</sub></i> ]<span>,&emsp;&emsp;</span><i>a<sub>i</sub></i>(<i>t<sub>c</sub></i>) = <span>d²</span><i>P<sub>i</sub></i>/<span>d</span><i>t</i>²|<sub><i>t<sub>c</sub></i></sub><span>,&ensp;</span><i>P<sub>i</sub></i> = least-squares fit of <i>x<sub>i</sub></i> on |<i>t</i> − <i>t<sub>c</sub></i>| ≤ <i>h</i></p>
+<p class="small">σ = ±1 is the configured X sign; <i>s</i> is mm/pixel; <i>u</i> are positions along the reference axis; <i>z<sub>i</sub></i> is the initial relative centre. The acceleration is reported in m/s² (mm/s² ÷ 1000).</p>
+
+<h2 class="sec">5&nbsp;&nbsp; Software Functions: Outputs and Orchestration</h2>
+<p>The local measurement log is required. Video recording and live delivery are optional. Each trial has a unique directory, and earlier files are never overwritten.</p>
+<table><thead><tr><th>Function</th><th>Inputs, outputs, and behaviour</th></tr></thead><tbody>
+<tr><td class="fn"><b>F16</b><code>start_trial</code></td><td><b>In:</b> Config, calibration, zero, actual source properties. <b>Out:</b> <code>TrialContext</code>.<br><b>Action:</b> Create the metadata and log files. Store the IDs, scale, zero, thresholds, software versions, timing policy and the acceleration block (method, window, order, frequency response, expected noise).</td></tr>
+<tr><td class="fn"><b>F17</b><code>append_record</code></td><td><b>In:</b> Validated record, trial context. <b>Out:</b> write result.<br><b>Action:</b> Append one strict UTF-8 JSON object per line and one CSV row, then flush. Copy transitions to the event log. Reject NaN. Write failure stops the trial as incomplete.</td></tr>
+<tr><td class="fn"><b>F18</b><code>write_video_frame</code></td><td><b>In:</b> Frame, context with recording enabled. <b>Out:</b> written/disabled/failed status.<br><b>Action:</b> Write the annotated frame showing <i>a</i> (m/s²) and <i>x</i> (mm) per marker. Frames wait for their acceleration (delay <i>h</i>) so that the labels match the log.</td></tr>
+<tr><td class="fn"><b>F19</b><code>publish_record</code></td><td><b>In:</b> Record, endpoint and connection state. <b>Out:</b> disabled/sent/offline/failed.<br><b>Action:</b> Optionally send newline-delimited JSON over TCP, with bounded timeouts and retries. Keep local logging on failure.</td></tr>
+<tr><td class="fn"><b>F20</b><code>close_trial</code></td><td><b>In:</b> Full or partial context, source, stop reason. <b>Out:</b> <code>RunSummary</code>.<br><b>Action:</b> Release the remaining buffered frames, then close the files. Save counts, peak and RMS acceleration per target, completion state and stop reason. Cleanup is safe to repeat.</td></tr>
+<tr><td class="fn"><b>F21</b><code>run_trial</code></td><td><b>In:</b> Configuration path and user stop signal. <b>Out:</b> summary, local files, optional live output.<br><b>Action:</b> Validate the setup, establish zero, then run the sequence in Section 8 until EOF, user stop or a fatal error. Always call F20.</td></tr>
+</tbody></table>
+
+<h2 class="sec">6&nbsp;&nbsp; Acceleration Calculation</h2>
+<h3>6.1&nbsp; Method</h3>
+<p>A camera gives positions, not acceleration, so the acceleration must be calculated. Differentiating twice frame by frame multiplies the pixel noise by roughly <i>f</i><sub>s</sub>² (900 at 30 fps), so F22 fits a smooth curve instead. For every frame <i>t<sub>c</sub></i> it takes the positions within ±<i>h</i> = 0.2 s (13 frames at 30 fps). It fits a 4th-order polynomial by least squares, using the real timestamps, and evaluates the polynomial's second derivative at <i>t<sub>c</sub></i>. Uneven frame times are handled exactly. The fit is centred, so it adds no phase shift. The cost is a fixed delay of <i>h</i> before each value is available.</p>
+<h3>6.2&nbsp; Frequency Response and Noise</h3>
+<table style="width:auto;margin:4pt auto"><thead><tr><th>Shaking frequency (Hz)</th><th>0.5</th><th>1</th><th>2</th><th>3</th><th>5</th></tr></thead>
+<tbody><tr><td>Amplitude kept at 30 fps</td><td class="num">1.00</td><td class="num">0.996</td><td class="num">0.949</td><td class="num">0.794</td><td class="num">0.219</td></tr></tbody></table>
+<p class="caption">Table 1: Fraction of a sinusoidal acceleration that F22 reproduces (<i>h</i> = 0.2 s, order 4, 30 fps). The values are saved in every <code>metadata.json</code>.</p>
+<p>At 30 fps, shaking up to about 2 Hz is reproduced within 5 %. Above about 3 Hz the camera frame rate is too low: 60 fps with the same window keeps more of the amplitude. The program saves the expected noise from the still period at the start of each run. On the still test board it is 0.001–0.002 m/s² RMS.</p>
+<h3>6.3&nbsp; When the Acceleration is Null</h3>
+<ul class="small">
+<li><code>gap_in_window</code>: a frame within ±<i>h</i> has no valid position (blur, hidden marker, hidden reference). One bad frame removes the acceleration for 13 frames.</li>
+<li><code>edge</code>: the first and last <i>h</i> seconds of a run. <code>too_few_points</code>: fewer frames than the polynomial needs.</li>
+<li>No value is filled in or held. Fast motion needs sharp frames: more light, a short exposure and, where possible, 60 fps.</li></ul>
+<h3>6.4&nbsp; Validation</h3>
+<p class="small">The calculation is checked on synthetic data with a known true acceleration: sinusoids with noise at 1 and 2 Hz, constant velocity (true <i>a</i> = 0), gaps, edges and uneven frame times. A full synthetic video is also checked end to end, with a maximum error of 0.014 m/s² against true peaks of 0.2–0.5 m/s². <b>It has not yet been compared with an accelerometer.</b> Planned checks: a phone running an accelerometer app (e.g. phyphox) taped to the moving part, and Module 2's IMUs on BASE, FLOOR_1 and FLOOR_3. Both use the same field name <code>ax_m_s2</code> and unit.</p>
+
+<h2 class="sec">7&nbsp;&nbsp; Data Interface and Tracking Rules</h2>
+<p>One record is produced per processed frame, with all four target entries present. Each record has <code>schema_version</code>, source, trial and frame identity, elapsed <code>t_ms</code>, timing basis, module status, measurements and transition events. The acceleration fields are added to each marker entry. A reader that only uses <code>x_mm</code> is unaffected.</p>
+<h3>7.1&nbsp; Measurement Record</h3>
+<pre>{
+  "type": "measurement", "schema_version": 1,
+  "source": "cv", "trial_id": "trial_01",
+  "frame_id": 42, "t_ms": 1400.0,
+  "timing_basis": "video_timestamps", "status": "degraded",
+  "markers": [
+    {"name": "BASE", "id": 10, "ax_m_s2": -0.31, "vx_mm_s": 18.2,
+     "accel_valid": true, "accel_reason": "ok",
+     "x_mm": 12.4, "confidence": 0.95, "valid": true, "reason": "ok"},
+    {"name": "FLOOR_1", "id": 21, "ax_m_s2": -0.36, "vx_mm_s": 19.0,
+     "accel_valid": true, "accel_reason": "ok",
+     "x_mm": 12.9, "confidence": 0.92, "valid": true, "reason": "ok"},
+    {"name": "FLOOR_2", "id": 22, "ax_m_s2": null, "vx_mm_s": null,
+     "accel_valid": false, "accel_reason": "gap_in_window",
+     "x_mm": 13.1, "confidence": 0.88, "valid": true, "reason": "ok"},
+    {"name": "FLOOR_3", "id": 23, "ax_m_s2": null, "vx_mm_s": null,
+     "accel_valid": false, "accel_reason": "gap_in_window",
+     "x_mm": null, "confidence": 0.0, "valid": false, "reason": "missing"}
+  ],
+  "events": [{"type": "marker_lost", "id": 23, "frame_id": 42, "t_ms": 1400.0}]
+}</pre>
+<p class="small">Numbers are illustrative, not test results. <code>ax_m_s2</code> is a finite signed float in m/s² or null, with <code>accel_reason</code> saying why. The position fields keep their original meaning. Invalid values are always null, never 0. The CSV log has the same fields, one row per frame.</p>
+<h3>7.2&nbsp; Loss and Recovery</h3>
+<svg viewBox="0 0 640 120" width="100%" font-size="10.5" font-family="Charter, Georgia, serif">
+  <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,1 L9,5 L0,9 z"/></marker></defs>
+  <g fill="#f6f6f6" stroke="#262626"><rect x="10" y="38" width="150" height="44"/><rect x="245" y="38" width="150" height="44"/><rect x="480" y="38" width="150" height="44"/></g>
+  <g text-anchor="middle"><text x="85" y="56" font-weight="bold">TRACKED</text><text x="85" y="71">Usable detection</text>
+  <text x="320" y="56" font-weight="bold">PENDING LOSS</text><text x="320" y="71">Invalid count below 3</text>
+  <text x="555" y="56" font-weight="bold">LOST</text><text x="555" y="71">Emit loss once</text>
+  <text x="202" y="54">invalid</text><text x="437" y="54">third invalid</text>
+  <text x="200" y="112">usable: reset count</text><text x="320" y="16">usable: emit recovered</text></g>
+  <g stroke="#262626" fill="none" stroke-width=".9" marker-end="url(#a2)"><line x1="160" y1="60" x2="244" y2="60"/><line x1="395" y1="60" x2="479" y2="60"/>
+  <polyline points="320,82 320,100 85,100 85,83"/><polyline points="555,38 555,22 85,22 85,37"/></g>
+</svg>
+<p class="caption">Figure 2: F13 state transitions for the three-frame loss threshold. The position is null from the first invalid frame, and the acceleration is null while that frame is inside a window.</p>
+<h3>7.3&nbsp; Time, Storage, and Delivery</h3>
+<p class="small">Replay uses the recorded video timestamps. <code>t_ms</code> is elapsed from the trial's first measurement frame. Each trial folder holds <code>metadata.json</code>, <code>measurements.jsonl</code>, <code>measurements.csv</code>, <code>events.jsonl</code> and <code>summary.json</code>. Optional outputs are <code>annotated.mp4</code>, <code>plot.png</code> (acceleration) and <code>plot_displacement.png</code>. Cross-module comparison with Module 2's accelerometers needs an agreed clock or offset. The optional TCP adapter sends one JSON record per line; confirm the transport with Module 4.</p>
+
+<h2 class="sec">8&nbsp;&nbsp; Execution, Verification, and Resources</h2>
+<h3>8.1&nbsp; Main Execution Sequence</h3>
+<pre>validate config + calibration; open source             # F01, F02, F05
+collect stationary samples; establish zero             # F06-F10
+create trial files                                     # F16
+try:
+    for each source frame until EOF or user stop:       # F06
+        prepare image; detect and score markers         # F07-F09
+        resolve references; compute positions           # F11-F12
+        push positions; collect frames whose +-h window # F22
+          is complete and attach their acceleration
+        for each completed frame:
+            update loss/recovery; validate record       # F13-F14
+            append local log                            # F17 required
+            write annotated frame; publish if enabled   # F18-F19
+finally:
+    release remaining frames; close; return summary     # F22, F20</pre>
+<p class="small">F21 owns this sequence and its cleanup. Bad configuration, calibration, zero, schema or required log I/O is fatal. Target loss invalidates that target. Reference loss invalidates all positions, and therefore all accelerations whose window contains that frame.</p>
+<h3>8.2&nbsp; Independent Test Plan</h3>
+<table><thead><tr><th style="width:34mm">Test</th><th style="width:24mm">Functions</th><th>Expected result / evidence</th></tr></thead><tbody>
+<tr><td>Configuration / calibration</td><td>F01–F04</td><td>Reject duplicate IDs, bad matrices, non-positive scale and invalid quality or acceleration settings.</td></tr>
+<tr><td>Known motion / stationary</td><td>F07–F12, F22</td><td>Known moves in both directions give the right signed displacement. The still scene gives acceleration noise near 0.</td></tr>
+<tr><td><b>Acceleration accuracy</b></td><td>F22</td><td>Noisy sinusoids at 1 and 2 Hz match the true acceleration (tolerance 0.04 / 0.10 m/s²). Constant velocity gives <i>a</i> ≈ 0. Uneven frame times are handled. The response values match Table 1.</td></tr>
+<tr><td><b>Acceleration gaps</b></td><td>F22, F14</td><td>A gap or edge inside the window gives null with its reason. No value is released before its window is complete.</td></tr>
+<tr><td>Occlusion / reference loss</td><td>F09–F14</td><td>Null from the first invalid frame, one loss event at frame 3, one recovery on return. The acceleration is null around hidden markers.</td></tr>
+<tr><td>Synthetic end-to-end</td><td>F05–F22</td><td>A rendered video with known motion: maximum acceleration error below 0.1 m/s² over at least 300 checked frames.</td></tr>
+<tr><td>Accelerometer comparison (planned)</td><td>F22</td><td>A phone accelerometer or the Module 2 IMU on the same target, filmed at the same time. The comparison is to be reported once done.</td></tr>
+</tbody></table>
+<p class="small">The automated suite currently has 25 tests, all passing.</p>
+<h3>8.3&nbsp; Generic Hardware and Software</h3>
+<p class="small"><b>Hardware:</b> camera (preferably 60 fps), fixed mount, computer, six printed markers, calibration pattern, distance reference, test board and stable bright lighting. <b>Software:</b> Python, OpenCV and NumPy. <b>Deliverables:</b> the program, configuration and calibration files, mock data, recorded trials with acceleration logs and plots, and test results.</p>
+<p class="small"><b>Technical references:</b> OpenCV ArUco detection, camera calibration and VideoCapture documentation (docs.opencv.org, version 4.13). The acceleration fit is a local least-squares polynomial (Savitzky–Golay type) evaluated on the real timestamps.</p>
+</body></html>
