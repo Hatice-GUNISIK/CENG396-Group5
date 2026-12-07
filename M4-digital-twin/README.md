@@ -92,7 +92,7 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 
 | Area | State |
 |---|---|
-| Measured 2D front view | Fixed table, base, the "stage / floor 1" layer (floor 1 is fixed to the stage: M3's FLOOR_1 marker, or `xs = xb + xr` from M1), floor 2 and roof from M3 channels; unavailable targets drawn dashed and labelled, never interpolated into fiction |
+| 3D structure view | Rotatable (360°) and zoomable 3D model of the rig: table, base, the "stage / floor 1" layer (floor 1 is fixed to the stage: M3's FLOOR_1 marker, or `xs = xb + xr` from M1), floor 2 and roof, driven by the measured X positions; camera markers and IMU positions drawn; unavailable layers drawn as dashed outlines, never interpolated into fiction. Geometry and travel limits are illustrative |
 | Displacement chart | mm, signed, per-channel; `stage_relative_x` drawn dashed because it is a different reference frame; invalid samples become gaps |
 | Acceleration chart | m/s², configured sensors only: BASE, STAGE (the stage / floor 1 layer), FLOOR_2 and FLOOR_3 (roof), the names agreed with M2 |
 | Mock inputs | sine, two tones, frequency sweep, random shaking, and three real earthquake records (İzmit 1999, Kahramanmaraş 2023, İstanbul 2025) scaled so their largest displacement equals the chosen amplitude |

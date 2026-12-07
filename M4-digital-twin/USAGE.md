@@ -60,12 +60,14 @@ python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 
 Top section:
 
-- Left: a front view of the structure: table, base, the stage / floor 1 layer, floor 2
-  and roof. Floor 1 is fixed to the stage, so they are drawn as one layer: two stacked
-  rectangles, floor 1 on the wider stage. The boxes move with the measured position.
-  The motion is magnified so it is visible, and the scale is written in the title. A
-  layer with no data is drawn dashed and marked "NO DATA" (or "WAITING" before the
-  first sample).
+- Left: a 3D model of the rig: table, the lower base and its stops, the motorised
+  upper stage, floor 1 (fixed to the stage), floor 2 and roof, with the camera markers
+  and the IMU positions. Each layer moves with its measured X position and the
+  columns lean as floors move apart. Drag to rotate it 360°, scroll or pinch to zoom
+  (arrow keys and + / − also work); **Reset view** goes back to the start. A layer
+  with no data is drawn as a dashed outline. The geometry and travel limits are
+  illustrative; when motion goes past a drawn limit the title says "visual travel
+  limited", and the charts keep the measured values.
 - Middle: the displacement chart (mm) and the acceleration chart (m/s²), showing the
   last 20 seconds. Where data stops, the line stops too. Gaps are never filled in.
   In mock mode every layer has an acceleration channel: base, stage / floor 1 (floor 1
@@ -80,7 +82,9 @@ Top section:
 Bottom section, "Stabilizer OFF vs ON" (mock mode only):
 
 - The same base motion is computed twice, once with the stabilizer off and once with
-  it on. Two small models and an OFF/ON chart are shown side by side. The chart shows
+  it on. The two runs are shown as two 3D models side by side (they share one view:
+drag either to turn both, scroll or pinch to zoom, double-click to reset), with an
+OFF/ON chart below. The chart shows
   the roof by default; pick another layer (floor 2, stage / floor 1) in the **OFF vs
   ON details** card on the right.
 - The big percentage shows how much the roof motion (RMS) dropped over the last few

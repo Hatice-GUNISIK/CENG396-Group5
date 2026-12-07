@@ -98,7 +98,7 @@ Before or right after the demo:
       "recorded live"
 - [ ] At the end of a replay the source is shown as "disconnected"; it should say
       "finished"
-- [ ] The front view clips at very large motion (M3's fast-motion run)
+- [x] 3D structure view replaces the 2D front view (Enes); rotation direction and trackpad zoom fixed
 
 Once the data formats arrive:
 

@@ -94,12 +94,11 @@
 
     <section class="stage">
       <div class="stageView">
-        <h2><span class="ttl">Measured front view</span> <span class="scale" id="scaleNote">—</span></h2>
+        <h2><span class="ttl">3D structure view</span> <span class="scale" id="scaleNote">—</span></h2>
         <div class="twinControls">
-          <button id="twinOrbit" type="button" aria-pressed="false">3D view</button>
-          <button id="twinHome" type="button" hidden>Reset view</button>
+          <button id="twinHome" type="button">Reset view</button>
         </div>
-        <p id="twinHelp" class="hint" hidden>Drag to rotate 360°. Use arrow keys to rotate and + / − to zoom. Only X displacement is measured. The 3D drawing uses illustrative travel limits; charts retain measured values.</p>
+        <p id="twinHelp" class="hint">Drag to rotate 360°, scroll or pinch to zoom (arrow keys and + / − also work). Only X displacement is measured; the geometry and travel limits are illustrative, the charts keep the measured values.</p>
         <div class="twinWrap">
           <svg id="structure" viewBox="0 0 420 330" role="img"
                aria-label="Measured one-axis structure view"></svg>
@@ -152,14 +151,15 @@
       <div class="abGrid">
         <figure class="abView off">
           <figcaption><span class="tag off">STABILIZER OFF</span> stage fixed to the base</figcaption>
-          <svg id="abOff" viewBox="0 0 380 300" role="img" aria-label="Structure with stabilizer off"></svg>
+          <svg id="abOff" viewBox="0 0 420 330" role="img" aria-label="Structure with stabilizer off"></svg>
         </figure>
         <figure class="abView on">
           <figcaption><span class="tag on">STABILIZER ON</span> stage counter-moves</figcaption>
-          <svg id="abOn" viewBox="0 0 380 300" role="img" aria-label="Structure with stabilizer on"></svg>
+          <svg id="abOn" viewBox="0 0 420 330" role="img" aria-label="Structure with stabilizer on"></svg>
         </figure>
         <div class="abNumbers" id="abNumbers"></div>
       </div>
+      <p class="hint abHint">Drag either model to turn both, scroll or pinch to zoom, double-click to reset.</p>
       <canvas id="abChart"></canvas>
       <div class="legend" id="abLegend"></div>
       <h3 class="abTrendTitle"><span class="ttl">Reduction over time</span> <span class="unit" id="abTrendUnit">RMS over a sliding window, per floor</span></h3>

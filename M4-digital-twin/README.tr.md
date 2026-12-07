@@ -90,7 +90,7 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 
 | Alan | Durum |
 |---|---|
-| Ölçüme dayalı 2B önden görünüm | Sabit masa, taban, "stage / floor 1" katmanı (kat 1 stage'e sabit: M3'ün FLOOR_1 marker'ı ya da M1'den `xs = xb + xr`), M3 kanallarından kat 2 ve çatı. Verisi olmayan hedef kesikli çizilir ve etiketlenir, tahminle doldurulmaz |
+| 3D yapı görünümü | Düzeneğin 360° döndürülüp zoom yapılabilen 3D modeli: masa, taban, "stage / floor 1" katmanı (kat 1 stage'e sabit: M3'ün FLOOR_1 marker'ı ya da M1'den `xs = xb + xr`), kat 2 ve çatı, ölçülen X konumlarıyla hareket eder; kamera marker'ları ve IMU noktaları çizili. Verisi olmayan katman kesikli çerçeveyle çizilir, tahminle doldurulmaz. Geometri ve hareket sınırları temsilîdir |
 | Yer değiştirme grafiği | mm, işaretli, kanal başına. `stage_relative_x` farklı bir referansa göre ölçüldüğü için kesikli çizilir. Geçersiz örnekler boşluk olarak kalır. Her kanal onay kutusuyla gizlenebilir |
 | İvme grafiği | m/s², sadece tanımlı sensörler: BASE, STAGE ("stage / floor 1" katmanı), FLOOR_2 ve FLOOR_3 (çatı); M2 ile anlaşılan adlar |
 | Mock girdileri | sinüs, iki ton, frekans taraması, rastgele sarsıntı ve üç gerçek deprem kaydı (İzmit 1999, Kahramanmaraş 2023, İstanbul 2025); en büyük yer değiştirmeleri seçilen genliğe eşit olacak şekilde ölçeklenir |

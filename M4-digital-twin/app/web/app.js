@@ -367,28 +367,12 @@ const node = (name, attrs, text) => {
   return element;
 };
 
-// Floor 1 is fixed to the stage: one layer, "stage / floor 1", drawn as one
-// block. Its position is the camera's FLOOR_1 marker, or base + the stage
-// offset Module 1 reports when the marker is missing.
-const ROWS = [
-  { key: "FLOOR_3", y: 44, w: 128, h: 20 },
-  { key: "FLOOR_2", y: 112, w: 128, h: 20 },
-];
-// Drawn as two stacked rectangles that always move together: floor 1 (same
-// size as the floors above) sitting on the slightly wider stage.
-const STAGE_Y = 176, STAGE_W = 152, STAGE_H = 13, FLOOR1_W = 128, FLOOR1_H = 20;
-const BASE_Y = 240, BASE_W = 180, BASE_H = 17;
-const TABLE_Y = 282;
-const CENTRE = 250, GUTTER = 62, HALF_LIMIT = 150;
-
 const orbitDefault = { yaw: Math.PI / 5, pitch: 0.30, zoom: 1 };
-let orbitCamera = { ...orbitDefault };
-let orbitEnabled = false;
+const orbitCamera = { ...orbitDefault };
 let orbitState;
-let orbitDrag;
 
-function renderOrbit(svg, { parts, markers }) {
-  const { yaw, pitch, zoom } = orbitCamera;
+function renderOrbit(svg, { parts, markers }, camera = orbitCamera) {
+  const { yaw, pitch, zoom } = camera;
   const cosine = Math.cos(yaw), sine = Math.sin(yaw);
   const tilt = Math.cos(pitch), rise = Math.sin(pitch);
   const project = ([x, y, z]) => {
@@ -564,69 +548,79 @@ function buildTwinModel(positions, waiting) {
   return { parts, markers };
 }
 
-function refreshOrbit() {
+const clampZoom = (zoom) => Math.max(0.5, Math.min(3, zoom));
+
+/* Rotate and zoom a 3D view: drag to rotate (the model follows the pointer),
+ * mouse wheel, two-finger scroll or pinch to zoom (Chrome and Firefox send
+ * pinch as a wheel event with ctrlKey, Safari as gesture events), arrow keys
+ * and + / - from the keyboard, double-click to reset. Every SVG in `svgs`
+ * drives the same camera object, so views sharing a camera turn together. */
+function orbitControls(svgs, camera, redraw) {
+  const move = (yaw, pitch, zoom = 0) => {
+    camera.yaw = (camera.yaw + yaw) % (2 * Math.PI);
+    camera.pitch = Math.max(-1.35, Math.min(1.35, camera.pitch + pitch));
+    camera.zoom = clampZoom(camera.zoom + zoom);
+    redraw();
+  };
+  const reset = () => { Object.assign(camera, orbitDefault); redraw(); };
+  for (const svg of svgs) {
+    let drag = null, gestureZoom = 1;
+    svg.classList.add("orbit");
+    svg.setAttribute("tabindex", "0");
+    svg.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      svg.setPointerCapture(event.pointerId);
+    });
+    svg.addEventListener("pointermove", (event) => {
+      if (drag?.id !== event.pointerId) return;
+      move(-(event.clientX - drag.x) * 0.012, (event.clientY - drag.y) * 0.009);
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    });
+    svg.addEventListener("lostpointercapture", () => { drag = null; });
+    svg.addEventListener("dblclick", reset);
+    // The page does not scroll while the pointer is on the model.
+    svg.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      const step = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      camera.zoom = clampZoom(camera.zoom * Math.exp(-step * (event.ctrlKey ? 0.01 : 0.0015)));
+      redraw();
+    }, { passive: false });
+    svg.addEventListener("gesturestart", (event) => {
+      event.preventDefault();
+      gestureZoom = camera.zoom;
+    });
+    svg.addEventListener("gesturechange", (event) => {
+      event.preventDefault();
+      camera.zoom = clampZoom(gestureZoom * event.scale);
+      redraw();
+    });
+    svg.addEventListener("keydown", (event) => {
+      const moves = { ArrowLeft: [0.15, 0], ArrowRight: [-0.15, 0], ArrowUp: [0, 0.12],
+        ArrowDown: [0, -0.12], "+": [0, 0, 0.1], "=": [0, 0, 0.1], "-": [0, 0, -0.1] };
+      const step = moves[event.key];
+      if (!step) return;
+      event.preventDefault();
+      move(...step);
+    });
+  }
+  return { reset };
+}
+
+// The main twin is always the 3D view (the 2D front view was removed).
+el("structure").setAttribute("aria-label", "Rotatable 3D model with measured X displacement");
+const twinOrbit = orbitControls([el("structure")], orbitCamera, () => {
   if (orbitState) renderStructure(orbitState);
-}
-
-function moveOrbit(yaw, pitch, zoom = 0) {
-  orbitCamera.yaw = (orbitCamera.yaw + yaw) % (2 * Math.PI);
-  orbitCamera.pitch = Math.max(-1.35, Math.min(1.35, orbitCamera.pitch + pitch));
-  orbitCamera.zoom = Math.max(0.65, Math.min(1.55, orbitCamera.zoom + zoom));
-  refreshOrbit();
-}
-
-el("twinOrbit").addEventListener("click", () => {
-  orbitEnabled = !orbitEnabled;
-  el("twinOrbit").setAttribute("aria-pressed", String(orbitEnabled));
-  el("twinOrbit").textContent = orbitEnabled ? "Front view" : "3D view";
-  document.querySelector(".stageView .ttl").textContent = orbitEnabled ? "3D structure view" : "Measured front view";
-  el("twinHome").hidden = el("twinHelp").hidden = !orbitEnabled;
-  const svg = el("structure");
-  svg.classList.toggle("orbit", orbitEnabled);
-  svg.setAttribute("tabindex", orbitEnabled ? "0" : "-1");
-  svg.setAttribute("aria-label", orbitEnabled ? "Rotatable 3D model with measured X displacement" : "Measured one-axis structure view");
-  fitTwin();
-  refreshOrbit();
 });
-el("twinHome").addEventListener("click", () => {
-  orbitCamera = { ...orbitDefault };
-  refreshOrbit();
-});
-const orbitSvg = el("structure");
-orbitSvg.addEventListener("pointerdown", event => {
-  if (!orbitEnabled || event.button !== 0) return;
-  orbitDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-  orbitSvg.setPointerCapture(event.pointerId);
-});
-orbitSvg.addEventListener("pointermove", event => {
-  if (!orbitEnabled || orbitDrag?.id !== event.pointerId) return;
-  moveOrbit((event.clientX - orbitDrag.x) * 0.012, (event.clientY - orbitDrag.y) * 0.009);
-  orbitDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-});
-orbitSvg.addEventListener("lostpointercapture", () => { orbitDrag = null; });
-orbitSvg.addEventListener("keydown", event => {
-  const moves = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, 0.12],
-    ArrowDown: [0, -0.12], "+": [0, 0, 0.1], "=": [0, 0, 0.1], "-": [0, 0, -0.1] };
-  const move = moves[event.key];
-  if (!orbitEnabled || !Array.isArray(move)) return;
-  event.preventDefault();
-  moveOrbit(...move);
-});
+el("twinHome").addEventListener("click", () => twinOrbit.reset());
 
 function renderStructure(state) {
   orbitState = state;
   const svg = el("structure");
   svg.replaceChildren();
-  // The drawing keeps its width and grows downward to the panel's height:
-  // floors spread apart, nothing is stretched sideways (that axis is mm).
-  const k = twinStretch;
-  svg.setAttribute("viewBox", `0 0 420 ${Math.round(330 * k)}`);
-  const hk = Math.min(k, 1.35);
-  const rowsK = ROWS.map((r) => ({ ...r, y: r.y * k, h: r.h * hk }));
-  const tableY = TABLE_Y * k;
+  svg.setAttribute("viewBox", "0 0 420 330");
   const by = {};
   for (const channel of state.channels) by[channel.channel] = channel;
-
   const value = (key) => {
     const channel = by[key];
     return channel && channel.last_valid && channel.last_value !== null
@@ -636,112 +630,15 @@ function renderStructure(state) {
   const stageRelative = value("stage_relative_x");
   const stageAbsolute = baseValue !== null && stageRelative !== null
     ? baseValue + stageRelative : null;
-
-  // Fit the current motion to the view instead of clipping it, and say what
-  // scale that produced. Never magnify beyond the configured px/mm.
+  // Floor 1 is fixed to the stage: its position is the camera's FLOOR_1
+  // marker, or base + the stage offset Module 1 reports when it is missing.
   const stageFloor = value("FLOOR_1") !== null ? value("FLOOR_1") : stageAbsolute;
-  const magnitudes = [baseValue, stageFloor, value("FLOOR_2"), value("FLOOR_3")]
-    .filter((v) => v !== null).map(Math.abs);
-  const largest = Math.max(2, ...magnitudes);
-  const widest = Math.max(BASE_W, STAGE_W, ...ROWS.map((r) => r.w)) / 2;
-  const room = Math.min(HALF_LIMIT, CENTRE - GUTTER - widest);
-  const pxPerMm = Math.min(configuredPxPerMm, room / largest);
-  const xOf = (mm) => CENTRE + Math.max(-room, Math.min(room, mm * pxPerMm));
-
-  el("scaleNote").textContent =
-    `${pxPerMm.toFixed(1)} px/mm — magnified, not 1:1`;
-
-  if (orbitEnabled) {
-    svg.setAttribute("viewBox", "0 0 420 330");
-    const positions = orbitPositions(baseValue, [stageFloor, value("FLOOR_2"), value("FLOOR_3")]);
-    const mode = status?.control_mode ?? "UNKNOWN";
-    const modeLabel = status?.source_mode === "simulated" ? "Mock stabilizer" : "Stabilizer (reported)";
-    const viewLabel = positions.limited ? "visual travel limited" : "measured X axis";
-    el("scaleNote").textContent = `${modeLabel} ${mode} · ${viewLabel}`;
-    renderOrbit(svg, buildTwinModel(positions, waitingToStart()));
-    return;
-  }
-
-  svg.appendChild(node("line", { x1: CENTRE, y1: 22, x2: CENTRE, y2: tableY,
-    stroke: palette.axis, "stroke-width": 1, "stroke-dasharray": "3 5",
-    "stroke-opacity": ".75" }));
-  svg.appendChild(node("text", { x: CENTRE + 6, y: 30, fill: palette.muted,
-    "font-size": 9 }, "fixed zero"));
-
-  svg.appendChild(node("rect", { x: GUTTER + 4, y: tableY, width: 420 - GUTTER - 12,
-    height: 11, rx: 3, fill: palette.line, stroke: palette.axis,
-    "stroke-opacity": ".5" }));
-  svg.appendChild(node("text", { x: 8, y: tableY + 9, fill: palette.muted,
-    "font-size": 9 }, "table"));
-
-  const placed = {};
-  // Before the first start nothing is missing yet: draw calm grey outlines,
-  // not the amber "NO DATA" that marks a real gap.
-  const waiting = waitingToStart();
-  const gapColor = waiting ? palette.muted : palette.warn;
-  const layer = (key, label, y, w, h, mm, colorKey, under) => {
-    const known = mm !== null;
-    const x = known ? xOf(mm) : CENTRE;
-    const color = palette.channel[colorKey || key] || palette.muted;
-    const box = (bx, by, bw, bh, c) => svg.appendChild(node("rect", {
-      x: bx - bw / 2, y: by, width: bw, height: bh, rx: 3,
-      fill: known ? c : gapColor, "fill-opacity": known ? 0.22 : 0.08,
-      stroke: known ? c : gapColor,
-      "stroke-width": known ? 1.4 : 1.6,
-      "stroke-dasharray": known ? "" : "6 4",
-    }));
-    // An optional wider rectangle right under this one (the stage under
-    // floor 1); it moves with the layer because it is the same rigid body.
-    if (under) box(x, y + h, under.w, under.h, palette.channel[under.colorKey] || color);
-    box(x, y, w, h, color);
-    // WAITING / NO DATA goes in the stage (the lower, wider rectangle) when
-    // there is one: the layer's data is the stage's, not a separate floor 1.
-    const textY = under ? y + h + under.h / 2 + 3.5 : y + h / 2 + 3.5;
-    if (under) h += under.h;
-    if (!known) {
-      svg.appendChild(node("text", { x: CENTRE, y: textY, "font-size": 9.5,
-        "font-weight": 700, fill: gapColor, "text-anchor": "middle" },
-        waiting ? "WAITING" : "NO DATA"));
-    }
-    svg.appendChild(node("text", {
-      x: 8, y: y + h / 2 + 3.5, "font-size": 9.5,
-      fill: known || waiting ? palette.muted : palette.warn, "font-weight": known || waiting ? 400 : 700,
-    }, label));
-    placed[key] = known ? { x, y, h } : null;
-    return placed[key];
-  };
-
-  layer("BASE", "base", BASE_Y * k, BASE_W, BASE_H * hk, baseValue);
-  layer("FLOOR_1", "stage / floor 1", STAGE_Y * k, FLOOR1_W, FLOOR1_H * hk, stageFloor,
-    "FLOOR_1", { w: STAGE_W, h: STAGE_H * hk, colorKey: "stage_relative_x" });
-  for (const row of rowsK) layer(row.key, PRETTY[row.key], row.y, row.w, row.h, value(row.key));
-
-  // Columns only between two known neighbours; a gap stays a gap.
-  const chain = ["FLOOR_1", "FLOOR_2", "FLOOR_3"];
-  for (let i = 0; i < chain.length - 1; i += 1) {
-    const lower = placed[chain[i]], upper = placed[chain[i + 1]];
-    if (!lower || !upper) continue;
-    for (const dx of [-46, 46]) {
-      svg.appendChild(node("line", {
-        x1: lower.x + dx, y1: lower.y, x2: upper.x + dx, y2: upper.y + upper.h,
-        stroke: palette.axis, "stroke-width": 2, "stroke-linecap": "round",
-        "stroke-opacity": ".8",
-      }));
-    }
-  }
-
-  // Scale bar: how long 5 mm actually is on screen.
-  const barMm = 5;
-  const barPx = barMm * pxPerMm;
-  const barX = 420 - barPx - 8, barY = 22;
-  svg.appendChild(node("line", { x1: barX, y1: barY, x2: barX + barPx, y2: barY,
-    stroke: palette.muted, "stroke-width": 1.5 }));
-  for (const x of [barX, barX + barPx]) {
-    svg.appendChild(node("line", { x1: x, y1: barY - 3, x2: x, y2: barY + 3,
-      stroke: palette.muted, "stroke-width": 1.5 }));
-  }
-  svg.appendChild(node("text", { x: barX + barPx / 2, y: barY - 6,
-    fill: palette.muted, "font-size": 9, "text-anchor": "middle" }, `${barMm} mm`));
+  const positions = orbitPositions(baseValue, [stageFloor, value("FLOOR_2"), value("FLOOR_3")]);
+  const mode = status?.control_mode ?? "UNKNOWN";
+  const modeLabel = status?.source_mode === "simulated" ? "Mock stabilizer" : "Stabilizer (reported)";
+  const viewLabel = positions.limited ? "visual travel limited" : "measured X axis";
+  el("scaleNote").textContent = `${modeLabel} ${mode} · ${viewLabel}`;
+  renderOrbit(svg, buildTwinModel(positions, waitingToStart()));
 }
 
 /* --------------------------------------------------------------- readout */
@@ -950,17 +847,8 @@ const AB_GAP_MS = 250;
 const AB_KEEP = 4000;           // pairs kept for charts (~2 min at 33 Hz)
 const AB_SPAN_MS = 20000;       // chart span, same as the live charts
 
-const AB = {
-  w: 380, h: 300, centre: 190, room: 150,
-  rows: [{ key: "FLOOR_3", y: 34, w: 132, h: 22 }, { key: "FLOOR_2", y: 104, w: 132, h: 22 }],
-  // "stage / floor 1": floor 1 (same size as the floors above) on the wider stage
-  stage: { y: 172, w: 132, h: 22, under: { w: 160, h: 13 } },
-  base: { y: 236, w: 186, h: 17 }, table: 268,
-};
-
 let abModel = null;             // from status: formula, window, caveat
 let abBuf = null;               // received pairs + cumulative energies
-let abScale = 6;
 let abLargest = 2;
 let streamUp = false;
 let abArrivedAt = 0;            // wall time the newest pair was accepted
@@ -1067,7 +955,6 @@ function ingestAb(pairs) {
     }
     for (const key of FLOOR_KEYS) cut(buf.trend[key]);
   }
-  abScale = Math.min(configuredPxPerMm * 1.4, AB.room / (abLargest * 1.08));
   return true;
 }
 
@@ -1084,64 +971,36 @@ function drawAbEmpty() {
   }
 }
 
+// The OFF and ON structures share one camera: turning either turns both, so
+// they are always compared from the same angle.
+const abCamera = { ...orbitDefault };
+let abMiniIndex = -1;           // frame shown in the OFF / ON pictures
+function drawAbMinis() {
+  drawMini(el("abOff"), "off", abMiniIndex, palette.off);
+  drawMini(el("abOn"), "on", abMiniIndex, palette.on);
+}
+
 function drawMini(svg, run, i, accent) {
+  if (!abBuf) i = -1;
+  abMiniIndex = i;
   svg.replaceChildren();
-  const x = (mm) => AB.centre + Math.max(-AB.room, Math.min(AB.room, mm * abScale));
-  svg.appendChild(node("line", { x1: AB.centre, y1: 12, x2: AB.centre, y2: AB.table,
-    stroke: palette.axis, "stroke-dasharray": "3 5", "stroke-opacity": ".7" }));
-  svg.appendChild(node("rect", { x: 16, y: AB.table, width: AB.w - 32, height: 10, rx: 3,
-    fill: palette.line, stroke: palette.axis, "stroke-opacity": ".5" }));
-  const value = (key) => (i < 0 ? null : (key === "BASE" ? abBuf.BASE[i] : abBuf[run][key][i]));
+  svg.setAttribute("viewBox", "0 0 420 330");
+  const value = (key) => {
+    const v = i < 0 ? null : (key === "BASE" ? abBuf.BASE[i] : abBuf[run][key]?.[i]);
+    return v === undefined ? null : v;
+  };
   // Before the first frame of a run (start or reset) nothing is missing yet.
   const waiting = waitingToStart();
-
-  const placed = {};
-  const bar = (key, spec, mm, color, underColor) => {
-    const known = mm !== null && mm !== undefined;
-    const cx = known ? x(mm) : AB.centre;
-    const box = (by, bw, bh, c) => svg.appendChild(node("rect", { x: cx - bw / 2, y: by,
-      width: bw, height: bh, rx: 4, fill: known ? c : "none", "fill-opacity": known ? 0.22 : 0,
-      stroke: known ? c : palette.muted, "stroke-width": known ? 1.6 : 1.2,
-      "stroke-dasharray": known ? "" : "5 4" }));
-    if (spec.under) box(spec.y + spec.h, spec.under.w, spec.under.h, underColor || color);
-    box(spec.y, spec.w, spec.h, color);
-    if (!known) {
-      svg.appendChild(node("text", { x: AB.centre,
-        y: spec.under ? spec.y + spec.h + spec.under.h / 2 + 3.5 : spec.y + spec.h / 2 + 3.5,
-        "font-size": 9.5, "font-weight": 700, fill: waiting ? palette.muted : palette.warn,
-        "text-anchor": "middle" }, waiting ? "WAITING" : "NO DATA"));
-    }
-    placed[key] = known ? { x: cx, y: spec.y, h: spec.h } : null;
-  };
-  bar("BASE", AB.base, value("BASE"), palette.channel.BASE);
-  // Floor 1 is fixed to the stage: one "stage / floor 1" block.
-  const stageFloor = value("FLOOR_1") !== null && value("FLOOR_1") !== undefined
-    ? value("FLOOR_1") : value("STAGE");
-  bar("FLOOR_1", AB.stage, stageFloor, palette.channel.FLOOR_1, palette.channel.stage_relative_x);
-  for (const row of AB.rows) {
-    // Floors keep their own colours here too; red and green mark only the run.
-    bar(row.key, row, value(row.key), palette.channel[row.key]);
-  }
-  const chain = ["FLOOR_1", "FLOOR_2", "FLOOR_3"];
-  for (let k = 0; k < chain.length - 1; k += 1) {
-    const lower = placed[chain[k]], upper = placed[chain[k + 1]];
-    if (!lower || !upper) continue;
-    for (const dx of [-48, 48]) {
-      svg.appendChild(node("line", { x1: lower.x + dx, y1: lower.y, x2: upper.x + dx,
-        y2: upper.y + upper.h, stroke: palette.axis, "stroke-width": 2,
-        "stroke-linecap": "round", "stroke-opacity": ".8" }));
-    }
-  }
+  // Floor 1 is fixed to the stage: one "stage / floor 1" layer.
+  const stageFloor = value("FLOOR_1") !== null ? value("FLOOR_1") : value("STAGE");
+  const positions = orbitPositions(value("BASE"), [stageFloor, value("FLOOR_2"), value("FLOOR_3")]);
+  renderOrbit(svg, buildTwinModel(positions, waiting), abCamera);
   const roof = value("FLOOR_3");
-  svg.appendChild(node("text", { x: AB.w - 12, y: 22, "text-anchor": "end", "font-size": 13,
+  svg.appendChild(node("text", { x: 408, y: 24, "text-anchor": "end", "font-size": 14,
     "font-weight": 650, fill: roof === null ? (waiting ? palette.muted : palette.warn) : accent },
     roof === null ? (waiting ? "roof — waiting" : "roof — no data") : `roof ${signed(roof, 1)} mm`));
-  const barPx = 5 * abScale;
-  svg.appendChild(node("line", { x1: 16, y1: 292, x2: 16 + barPx, y2: 292,
-    stroke: palette.muted, "stroke-width": 1.5 }));
-  svg.appendChild(node("text", { x: 22 + barPx, y: 295, "font-size": 9.5, fill: palette.muted },
-    `5 mm · ${abScale.toFixed(1)} px/mm`));
 }
+orbitControls([el("abOff"), el("abOn")], abCamera, drawAbMinis);
 
 function prepCanvas(canvas, fallbackH) {
   const ctx = canvas.getContext("2d");

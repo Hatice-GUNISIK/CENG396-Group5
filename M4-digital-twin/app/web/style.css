@@ -435,4 +435,6 @@ body:not(.recLoaded) .recOnly{display:none}
   cursor: grab; touch-action: none;
 }
 #structure.orbit:active { cursor: grabbing; }
+.abView svg.orbit { cursor: grab; touch-action: none; }
+.abView svg.orbit:active { cursor: grabbing; }
 #structure.orbit:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

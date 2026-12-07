@@ -61,12 +61,14 @@ python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 
 Üst kısım:
 
-- Solda yapının önden görünüşü: masa, taban, stage / kat 1 katmanı, kat 2 ve çatı.
-  Kat 1 stage'e sabit olduğu için ikisi tek katman olarak çizilir: üst üste iki
-  dikdörtgen, kat 1 daha geniş olan stage'in üstünde. Kutular ölçülen konuma göre
-  hareket eder. Hareket gözle görülsün diye büyütülmüştür, ölçek başlıkta yazar.
-  Verisi olmayan katman kesikli çizilir ve üstünde "NO DATA" (ilk örnekten önce
-  "WAITING") yazar.
+- Solda düzeneğin 3D modeli: masa, alt taban ve stopları, motorlu üst sahne, kat 1
+  (sahneye sabit), kat 2 ve çatı; kamera marker'ları ve IMU noktaları da çizili. Her
+  katman ölçülen X konumuyla hareket eder, katlar birbirinden uzaklaştıkça direkler
+  eğilir. Fareyle sürükleyerek 360° döndürülür, kaydırarak ya da iki parmakla
+  sıkıştırarak (pinch) zoom yapılır (ok tuşları ve + / − da çalışır); **Reset view**
+  başa döndürür. Verisi olmayan katman kesikli çerçeve olarak çizilir. Geometri ve
+  hareket sınırları temsilîdir; hareket çizili sınırı aşarsa başlıkta "visual travel
+  limited" yazar, grafikler ölçülen değerleri korur.
 - Ortada yer değiştirme grafiği (mm) ve ivme grafiği (m/s²). Son 20 saniyeyi gösterir.
   Veri kesilen yerde çizgi de kesilir, arası doldurulmaz. Mock modda her katmanın
   bir ivme kanalı var: taban, stage / kat 1 (kat 1 stage'e sabit, tek katman),
@@ -79,8 +81,10 @@ python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
 
 Alt kısım, "Stabilizer OFF vs ON" (sadece mock modda):
 
-- Aynı taban hareketi iki kez hesaplanır, biri stabilizör kapalı, biri açık. Yan yana
-  iki küçük model ve bir OFF/ON grafiği gösterilir. Grafik varsayılan olarak çatıyı
+- Aynı taban hareketi iki kez hesaplanır, biri stabilizör kapalı, biri açık. İki koşu yan
+  yana iki 3D model olarak gösterilir (ikisi aynı görüş açısını paylaşır: birini
+  sürükleyince ikisi birlikte döner, kaydırma ya da pinch ile zoom, çift tıklama ile
+  başa dönüş), altında bir OFF/ON grafiği vardır. Grafik varsayılan olarak çatıyı
   gösterir; başka bir katman (kat 2, stage / kat 1) sağdaki **OFF vs ON details**
   kartından seçilir.
 - Büyük yüzde, son birkaç saniyede çatı hareketinin (RMS) ne kadar azaldığını

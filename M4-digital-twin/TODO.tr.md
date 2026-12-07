@@ -100,7 +100,7 @@ Demodan önce ya da hemen sonra:
 - [ ] Replay'de oynatılan M3 ya da M2 test dosyası "recorded synthetic" diye
       etiketleniyor; "recorded live" olmalı
 - [ ] Replay bitince kaynak "disconnected" görünüyor; "finished" olmalı
-- [ ] Çok büyük harekette ön görünüm kırpılıyor (M3'ün hızlı hareket koşusu)
+- [x] 2D ön görünüm yerine 3D yapı görünümü (Enes); döndürme yönü ve trackpad zoom düzeltildi
 
 Veri formatları gelince:
 
