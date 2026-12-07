@@ -1,8 +1,8 @@
 # STRATA Digital Twin and Analytics - independent verification report
 
-**Result: PASS** - 56 of 56 checks passed across 18 scenarios, plus the OFF/ON comparison pair.
+**Result: PASS** - 60 of 60 checks passed across 19 scenarios, plus the OFF/ON comparison pair.
 
-- Generated: 2026-12-07 10:12:22 UTC
+- Generated: 2026-12-07 10:53:16 UTC
 - Version: 0.5.0
 - Python 3.13.18 on Linux 6.18.44-fc-v1300 (x86_64)
 - Acceptance policy: max analysis gap 250 ms, minimum coverage 0.60, stale after 750 ms
@@ -41,6 +41,7 @@ stabilization works. Those require the real producers and real trials.
 | S16 | Every 10th camera frame delivered twice | V06 | sine 10mm @ 1Hz | every 10th CV frame duplicated | 3/3 | PASS |
 | S17 | Camera frames arriving out of order | V06 | sine 10mm @ 1Hz | every 17th CV pair out of order | 2/2 | PASS |
 | S18 | IMU with no approved clock mapping | V05 | sine 10mm @ 1Hz | no clock map for imu_sim | 3/3 | PASS |
+| S20 | Camera + IMU fusion with realistic sensor errors | V21 | sine 10mm @ 1Hz | FLOOR_3 lost 12-12.6s; sensor errors (IMU bias + 0.01 m/s2 noise, camera 0.05 mm noise) | 4/4 | PASS |
 | S19 | OFF/ON comparison pair | V13, V14, V15 | sine 10mm @ 1Hz (both runs) | identical disturbance | 3/3 | PASS |
 
 ## Scenario detail
@@ -335,6 +336,23 @@ Without an approved clock map the stream is usable on its own labelled timeline 
 | cv_sim clock mapping | mapped | mapped | PASS |
 | no trial time invented for the unmapped stream | every roof_accel_x sample has trial_t_ms = null | 0 samples claim synchronization | PASS |
 
+### S20 - Camera + IMU fusion with realistic sensor errors
+
+*Input:* sine 10mm @ 1Hz - Single frequency. The reference case: RMS = A/sqrt(2).  
+*Injected fault:* FLOOR_3 lost 12-12.6s; sensor errors (IMU bias + 0.01 m/s2 noise, camera 0.05 mm noise)  
+*Reported control mode:* ON  
+*Run length:* 20 s, analysis window 0-20 s  
+*Samples ingested:* 11673
+
+Acceleration integrated twice on its own drifts with any sensor offset; the camera alone is slow and blind while a marker is lost. Fused, the camera corrects the drift and the IMU fills the gaps and learns its offset.
+
+| Check | Expected | Measured | |
+|---|---|---|---|
+| fused position matches the camera | ≤ 0.15 mm RMS on every layer | worst layer 0.079 mm | PASS |
+| IMU alone, integrated twice, drifts | ≥ 10 mm RMS from the camera | smallest layer 20.7 mm | PASS |
+| IMU offset learnt per sensor | within 0.004 m/s2 of the injected bias | largest error 0.0018 m/s2 | PASS |
+| roof marker loss bridged by the IMU | every fused sample in the 0.6 s gap valid | 30 of 30 fused samples valid | PASS |
+
 ### S19 - control OFF vs control ON
 
 Both runs use the same generated disturbance, so this tests the comparison
@@ -402,6 +420,7 @@ lands 20 ms before the analysis window closes.
 | V18 | not covered | Transport faults - no transport is agreed yet |
 | V19 | not covered | Measured rate, jitter and latency - needs real producers |
 | V20 | partial | Replay equivalence across speeds - tests/test_adapters.py; no recorded physical trial exists to replay |
+| V21 | covered | Camera + IMU fusion: drift corrected, offset learnt, gap bridged - S20 |
 
 Items marked *not covered* need the real producers: a transport has not been
 agreed with Modules 1-3, and rate, jitter and latency cannot be measured

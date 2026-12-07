@@ -77,6 +77,13 @@ Done since 3 December:
       toggles, the "ideal reduction" line, a layer choice for the OFF/ON chart, and
       the details moved to a side card
 - [x] Screenshots for the presentation (`screenshots/`)
+- [x] Camera + IMU fusion per layer (`app/fusion.py`): the IMU's acceleration is
+      integrated twice between camera frames, the camera corrects drift and the IMU
+      offset is learnt; the 3D view uses the fused position; comparison card; a
+      "realistic sensor errors" mock switch; scenario S20
+- [ ] Stabilizer OFF/ON: acceleration reduction per floor and roof/base acceleration ratio
+- [ ] Fourier view: input wave split into its frequency components, spectrum of each
+      floor, transfer function and natural frequency
 
 Done between 30 November and 3 December:
 

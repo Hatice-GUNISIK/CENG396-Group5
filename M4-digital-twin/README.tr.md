@@ -60,7 +60,7 @@ t = 0'a döner, F sunum modunu açıp kapatır.
 Bağımsız test paketini çalıştırıp kabul raporunu yazmak için:
 
 ```sh
-python3 tools/run_verification.py                    # 18 senaryo ve OFF/ON çifti
+python3 tools/run_verification.py                    # 19 senaryo ve OFF/ON çifti
 python3 tools/run_verification.py --list             # her senaryo ne yapıyor
 python3 tools/run_verification.py --scenario S11 --verbose
 python3 tools/run_verification.py --out ~/strata-trials/verification --json
@@ -91,6 +91,7 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 | Alan | Durum |
 |---|---|
 | 3D yapı görünümü | Düzeneğin 360° döndürülüp zoom yapılabilen 3D modeli: masa, taban, "stage / floor 1" katmanı (kat 1 stage'e sabit: M3'ün FLOOR_1 marker'ı ya da M1'den `xs = xb + xr`), kat 2 ve çatı, ölçülen X konumlarıyla hareket eder; kamera marker'ları ve IMU noktaları çizili. Verisi olmayan katman kesikli çerçeveyle çizilir, tahminle doldurulmaz. Geometri ve hareket sınırları temsilîdir |
+| Kamera + IMU birleştirme | Her katman için M3'ün kamera konumu ve M2'nin ivmesi tek bir yer değiştirmede birleştirilir (`app/fusion.py`): kamera kareleri arasında IMU'nun iki kez integrali alınır, her kamera karesi konumu düzeltir ve IMU'nun sabit sapmasını (bias) öğrenir. 3D görünüm birleşik konumu gösterir. "Camera + IMU fusion" kartı seçilen katman için kamerayı, tek başına iki kez integrali alınmış IMU'yu ve birleşik değeri çizer; her birinin kameraya RMS farkını ve öğrenilen sapmayı yazar. Ayrıntı aşağıda "Kamera + IMU birleştirme" başlığında |
 | Yer değiştirme grafiği | mm, işaretli, kanal başına. `stage_relative_x` farklı bir referansa göre ölçüldüğü için kesikli çizilir. Geçersiz örnekler boşluk olarak kalır. Her kanal onay kutusuyla gizlenebilir |
 | İvme grafiği | m/s², sadece tanımlı sensörler: BASE, STAGE ("stage / floor 1" katmanı), FLOOR_2 ve FLOOR_3 (çatı); M2 ile anlaşılan adlar |
 | Mock girdileri | sinüs, iki ton, frekans taraması, rastgele sarsıntı ve üç gerçek deprem kaydı (İzmit 1999, Kahramanmaraş 2023, İstanbul 2025); en büyük yer değiştirmeleri seçilen genliğe eşit olacak şekilde ölçeklenir |
@@ -102,6 +103,39 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 | Metrikler | Tepe \|x\| ve zaman ağırlıklı RMS. Boşlukları hesaba katan kapsama oranı ve kabul eşiği |
 | OFF/ON karşılaştırması (mock) | Mock modda her kare aynı taban örneğinden stabilizör kapalı ve açık olarak hesaplanır ve canlı veriyle birlikte gelir. Akış durursa karşılaştırma da durur. Büyük çatı azalma yüzdesi, kat başına tablo, her kat için bir çizgisi olan "reduction over time" grafiği (her çizgi lejanttan gizlenebilir) ve kapalı formülden gelen kesikli "ideal reduction" çizgisi (yalnızca sinüs girdide), ayrıca "OFF vs ON details" kartında seçilen katman için OFF/ON grafiği. Bir kayıt yüklendiğinde bu bölüm onun yerine ölçülmüş iki koşuyu gösterir |
 | Canlı bağlantılar | TCP üzerinden satır satır JSON, kopunca yeniden bağlanır. M3 okuyucusu hazır ve test edildi. M1 ve M2 bağlanabiliyor ama kayıtları yorumlanmadan saklanıyor. M2 okuyucusu (`adapters/imu.py`) yazıldı ve M2 dosyalarını oynatmak için kullanılıyor; canlı moda bilerek henüz bağlanmadı (bkz. `EXPECTATIONS.tr.md`, `INTEGRATION.md`) |
+
+## Kamera + IMU birleştirme
+
+Neden iki sensör birden: kamera (M3) konumu doğrudan ölçer ve kaymaz, ama saniyede
+yaklaşık 30 kez ölçer, hızlı harekette bulanıklaşır ve marker göründüğü sürece çalışır.
+IMU (M2) saniyede 100 kez ivme ölçer ve hiç görüşünü kaybetmez, ama ivmeden konuma
+geçmek iki integral ister: v = ∫a dt, x = ∫v dt. Bu durumda sensördeki sabit bir b
+sapması ½·b·t² olarak büyür; 0,02 m/s²'lik sapma 10 saniyede 1 metreye ulaşır. Her
+sensör, ötekinin zayıf olduğu yerde güçlüdür.
+
+Yöntem (`app/fusion.py`, gözlemci biçiminde yazılmış üçüncü dereceden tamamlayıcı
+filtre), katman başına: BASE ↔ base_accel_x, FLOOR_1 ↔ stage_accel_x,
+FLOOR_2 ↔ floor2_accel_x, FLOOR_3 ↔ roof_accel_x.
+
+- Her IMU örneğinde: `v += (a − b̂)·dt`, `x += v·dt` (yamuk kuralı).
+- Her kamera karesinde, hata `e = z − x` ile: `x += L1·e·dt`, `v += L2·e·dt`,
+  `b̂ −= L3·e·dt`; burada `L1 = 3ωc`, `L2 = 3ωc²`, `L3 = ωc³` ve `ωc = 2π·0,5 Hz`.
+  0,5 Hz'in altında kamera, üstünde IMU belirleyicidir; IMU'nun sabit sapması
+  integrale girmek yerine öğrenilir (`b̂`).
+- Kamera karesi gelmezse (kayıp ya da bulanık marker) IMU bir katmanı 1 saniye tek
+  başına taşıyabilir; sonrasında birleşik değer tahminle doldurulmaz, "veri yok" olur.
+- Yalnızca ortak deneme saatindeki örnekler birleştirilir. IMU saati eşlenmemişse
+  birleştirme yapılmaz, ikiz kameraya döner.
+- Karşılaştırma için IMU tek başına da, sınırlı kalsın diye 0,1 Hz sızıntıyla, iki kez
+  integre edilir. Sapma varsa gerçek değerden `b / (2π·0,1)²` kadar uzağa oturur.
+
+Birleşik ve integral değerleri türetilmiştir: canlı gösterilir, kaydedilen ham
+örneklerden yeniden hesaplanır, denemeye ölçüm olarak yazılmaz ve tepe/RMS
+metriklerine girmez. Mock'taki **realistic sensor errors** anahtarı sensör başına IMU
+sapması (0,012, −0,008, 0,015, 0,02 m/s²), 0,01 m/s² IMU gürültüsü ve 0,05 mm kamera
+gürültüsü ekler. S20 senaryosu sonucu doğrular: her katmanda birleşik değer kameraya
+0,08 mm RMS içinde, tek başına IMU 20 mm ya da daha uzak, her sapma 0,002 m/s² içinde
+öğrenilmiş ve 0,6 saniyelik çatı marker kaybı köprülenmiş.
 
 ## Gerçek deprem kayıtları (mock girdileri)
 
@@ -131,7 +165,7 @@ Ders her modülün kendi başına çalışmasını ve değerlendirilmesini istiy
 yapabiliyor, çünkü denenmesi için sensör gerekmiyor. Doğru cevabı önceden bilinen bir
 girdi yeterli.
 
-`tools/run_verification.py` 18 senaryoyu ve bir OFF/ON çiftini, canlı panelin
+`tools/run_verification.py` 19 senaryoyu ve bir OFF/ON çiftini, canlı panelin
 kullandığı veri alma, normalize etme, saat eşleme, tamponlama, tekrar ayıklama ve
 metrik kodunun aynısından geçirir. Sonra her sonucu çalıştırmadan önce yazılmış
 beklentiyle karşılaştırır. Tepe veya RMS değeri formülle bilinen dalgalarda beklenti
@@ -176,6 +210,7 @@ M4-digital-twin/
                          formülle bilinen doğrulama sinyalleri
     data/                üç deprem kaydı, yer değiştirme/ivme CSV'si olarak işlenmiş
     faults.py            dalgadan bağımsız verilebilen arızalar
+    fusion.py            katman başına kamera + IMU birleştirme (tamamlayıcı filtre)
     scenarios.py         bağımsız test paketi ve beklentileri
     model.py             F05/F06 normalize Sample ve Event tipleri
     clockmap.py          F07 kaynak saati -> deneme zamanı
@@ -270,7 +305,7 @@ Bunlar sadece yazılmış değil, testlerle kontrol ediliyor:
 | Kaynak | Girdi | Kullanım |
 |---|---|---|
 | M1 | Stabilizör konumu, zaman damgası, ON/OFF ve limit/arıza durumu | Stabilizör görünümü, kontrol durumu etiketleri, denemelerin ayrılması |
-| M2 | BASE, STAGE, FLOOR_2 ve FLOOR_3'ten m/s² cinsinden X ivmesi, zaman damgası, sensör sağlığı | İvme grafikleri ve tepe/RMS metrikleri |
+| M2 | BASE, STAGE, FLOOR_2 ve FLOOR_3'ten m/s² cinsinden X ivmesi, zaman damgası, sensör sağlığı | İvme grafikleri, tepe/RMS metrikleri ve kamerayla birleştirilen katman konumu |
 | M3 | BASE ve FLOOR_1-3 için mm cinsinden işaretli X yer değiştirmesi (FLOOR_1 = "stage / floor 1" katmanı), zaman damgası, geçerlilik/güven ve olaylar | Ölçülen yapı hareketi ve yer değiştirme grafikleri |
 | Yerel örnekler | Açıkça sentetik kayıtlar veya kaydedilmiş denemeler | Bağımsız geliştirme ve replay |
 

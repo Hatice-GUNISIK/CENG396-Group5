@@ -45,6 +45,10 @@ class RunResult:
     metrics: dict
     last_t_ms: float
     sample_count: int
+    # Camera + IMU fusion output, kept apart from the measurements so the
+    # measured metrics above never include a derived channel.
+    fusion: Optional[BufferStore] = None
+    fusion_status: Optional[dict] = None
 
     def metric(self, channel: str) -> Optional[dict]:
         return self.metrics.get(channel)
@@ -302,12 +306,20 @@ def run_scenario(scenario: Scenario, acceptance: Optional[AcceptanceConfig] = No
             health[source] = entry
         return entry
 
+    from .fusion import FusionEngine
+    fusion = FusionEngine()
+    fused = BufferStore(capacity=200000)
+
+    def on_sample(sample):
+        for derived in fusion.feed(sample):
+            fused.accept(derived)
+
     for raw_record in adapter.records():
         receipt_ms = raw_record.source_t_ms
         last_t_ms = max(last_t_ms, receipt_ms)
         sample_count += ingest_record(
             raw_record, buffers=buffers, health_for=health_for, events=events,
-            rejections=rejections, receipt_ms=receipt_ms,
+            rejections=rejections, receipt_ms=receipt_ms, on_sample=on_sample,
         )
 
     window = scenario.analysis_window_ms()
@@ -324,7 +336,8 @@ def run_scenario(scenario: Scenario, acceptance: Optional[AcceptanceConfig] = No
 
     return RunResult(scenario_id=scenario.id, buffers=buffers, health=health,
                      events=events, rejections=rejections, metrics=metrics,
-                     last_t_ms=last_t_ms, sample_count=sample_count)
+                     last_t_ms=last_t_ms, sample_count=sample_count,
+                     fusion=fused, fusion_status=fusion.describe())
 
 
 # ---------------------------------------------------------------- catalog
@@ -594,6 +607,83 @@ CATALOG = (
 )
 
 CATALOG_BY_ID = {s.id: s for s in CATALOG}
+
+
+# ----------------------------------------------------------------- fusion
+_SENSOR_BIAS = (("BASE", 0.012), ("STAGE", -0.008), ("FLOOR_2", 0.015), ("FLOOR_3", 0.02))
+_FUSION_SETTLE_MS = 5000.0
+
+
+def _fusion_vs_camera(result: RunResult, prefix: str, layer: str, after_ms=_FUSION_SETTLE_MS):
+    camera = next((b for (_, c), b in result.buffers.channels.items() if c == layer), None)
+    derived = result.fusion.channels.get(("fusion", prefix + layer)) if result.fusion else None
+    if camera is None or derived is None:
+        return None
+    cam = {p["t_ms"]: p["value"] for p in camera.points if p["valid"] and p["t_ms"] >= after_ms}
+    diffs = [p["value"] - cam[p["t_ms"]] for p in derived.points
+             if p["valid"] and p["t_ms"] in cam]
+    return math.sqrt(sum(d * d for d in diffs) / len(diffs)) if diffs else None
+
+
+def _expect_fused_close(limit_mm: float):
+    def fn(r):
+        worst = max((_fusion_vs_camera(r, "fused_", L) or float("inf"))
+                    for L in ("BASE", "FLOOR_1", "FLOOR_2", "FLOOR_3"))
+        return worst <= limit_mm, f"worst layer {_fmt(worst, 3)} mm"
+    return fn
+
+
+def _expect_imu_only_drifts(at_least_mm: float):
+    def fn(r):
+        best = min((_fusion_vs_camera(r, "imu_int_", L) or 0.0)
+                   for L in ("BASE", "FLOOR_1", "FLOOR_2", "FLOOR_3"))
+        return best >= at_least_mm, f"smallest layer {_fmt(best, 1)} mm"
+    return fn
+
+
+def _expect_bias_learnt(tol: float):
+    layer_of = {"BASE": "BASE", "STAGE": "FLOOR_1", "FLOOR_2": "FLOOR_2", "FLOOR_3": "FLOOR_3"}
+    def fn(r):
+        layers = (r.fusion_status or {}).get("layers", {})
+        errors = [abs((layers.get(layer_of[s], {}).get("bias_estimate_m_s2") or 0.0) - b)
+                  for s, b in _SENSOR_BIAS]
+        return max(errors) <= tol, f"largest error {_fmt(max(errors), 4)} m/s2"
+    return fn
+
+
+def _expect_gap_bridged(start_ms: float, end_ms: float):
+    def fn(r):
+        fused = r.fusion.channels.get(("fusion", "fused_FLOOR_3"))
+        inside = [p for p in fused.points if start_ms <= p["t_ms"] < end_ms]
+        bridged = inside and all(p["valid"] for p in inside)
+        return bool(bridged), f"{sum(p['valid'] for p in inside)} of {len(inside)} fused samples valid"
+    return fn
+
+
+FUSION_SCENARIO = Scenario(
+    id="S20", title="Camera + IMU fusion with realistic sensor errors",
+    verification_ids=("V21",),
+    waveform=_SINE,
+    faults=FaultPlan(imu_bias_m_s2=_SENSOR_BIAS, imu_noise_m_s2=0.01, cv_noise_mm=0.05,
+                     marker_loss=(("FLOOR_3", 12000.0, 12600.0),),
+                     notes="biased, noisy IMU; noisy camera; 0.6 s roof marker loss"),
+    duration_ms=20000.0,
+    note="Acceleration integrated twice on its own drifts with any sensor offset; "
+         "the camera alone is slow and blind while a marker is lost. Fused, the "
+         "camera corrects the drift and the IMU fills the gaps and learns its offset.",
+    checks=(
+        custom("fused position matches the camera", "≤ 0.15 mm RMS on every layer",
+               _expect_fused_close(0.15)),
+        custom("IMU alone, integrated twice, drifts", "≥ 10 mm RMS from the camera",
+               _expect_imu_only_drifts(10.0)),
+        custom("IMU offset learnt per sensor", "within 0.004 m/s2 of the injected bias",
+               _expect_bias_learnt(0.004)),
+        custom("roof marker loss bridged by the IMU", "every fused sample in the 0.6 s gap valid",
+               _expect_gap_bridged(12000.0, 12600.0)),
+    ),
+)
+CATALOG = CATALOG + (FUSION_SCENARIO,)
+CATALOG_BY_ID[FUSION_SCENARIO.id] = FUSION_SCENARIO
 
 
 def _monotonic(result: RunResult, channel: str) -> tuple:

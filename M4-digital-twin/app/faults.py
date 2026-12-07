@@ -50,7 +50,20 @@ class FaultPlan:
     # When set, every window above repeats with this period. Useful for a live
     # demonstration, where a one-shot fault 6 seconds in is easy to miss.
     repeat_every_ms: Optional[float] = None
+    # Realistic sensor errors. A real MEMS accelerometer reads with a small
+    # constant offset (bias) and noise; a camera position jitters by a fraction
+    # of a pixel. Off by default, so clean runs stay exact for verification.
+    imu_bias_m_s2: Tuple[Tuple[str, float], ...] = ()   # (sensor id, offset)
+    imu_noise_m_s2: float = 0.0                          # standard deviation
+    cv_noise_mm: float = 0.0                             # standard deviation
     notes: str = ""
+
+    def imu_bias(self, sensor: str) -> float:
+        return dict(self.imu_bias_m_s2).get(sensor, 0.0)
+
+    @property
+    def sensor_errors(self) -> bool:
+        return bool(self.imu_bias_m_s2 or self.imu_noise_m_s2 or self.cv_noise_mm)
 
     def _phase(self, t_ms: float) -> float:
         if self.repeat_every_ms and self.repeat_every_ms > 0:
@@ -95,6 +108,9 @@ class FaultPlan:
             "reorder_every": self.reorder_every,
             "unmapped_sources": list(self.unmapped_sources),
             "repeat_every_ms": self.repeat_every_ms,
+            "imu_bias_m_s2": dict(self.imu_bias_m_s2),
+            "imu_noise_m_s2": self.imu_noise_m_s2,
+            "cv_noise_mm": self.cv_noise_mm,
             "notes": self.notes,
         }
 
@@ -114,6 +130,9 @@ class FaultPlan:
             parts.append(f"every {self.reorder_every}th CV pair out of order")
         if self.unmapped_sources:
             parts.append("unmapped clock: " + ", ".join(self.unmapped_sources))
+        if self.sensor_errors:
+            parts.append(f"sensor errors (IMU bias + {self.imu_noise_m_s2:g} m/s2 noise, "
+                         f"camera {self.cv_noise_mm:g} mm noise)")
         text = "; ".join(parts) or "no injected faults"
         if parts and self.repeat_every_ms:
             text += f" (repeating every {self.repeat_every_ms / 1000:g}s)"

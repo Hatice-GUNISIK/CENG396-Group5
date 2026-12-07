@@ -79,6 +79,15 @@ Top section:
   channels are shown.
 - Right: current values, plus peak and RMS over the last window.
 
+Below it, "Camera + IMU fusion": for the layer chosen in its menu, three lines of the
+same displacement. Grey is the camera, dashed orange is the IMU integrated twice on
+its own, coloured is the fused value the 3D view uses. Under it: how far the fused
+value and the IMU alone are from the camera (RMS), and the IMU offset the fusion has
+learnt. With clean mock sensors all three nearly agree; tick **realistic sensor
+errors** and the IMU alone drifts tens of millimetres while the fused line stays on the
+camera; tick **roof marker lost** and the fused roof keeps moving for 1 s on the IMU
+before it is shown as missing.
+
 Bottom section, "Stabilizer OFF vs ON" (mock mode only):
 
 - The same base motion is computed twice, once with the stabilizer off and once with
@@ -116,8 +125,9 @@ is shown.
   A typed number is applied by itself within a second. An invalid value is rejected
   and the simulation keeps running.
 - **Inject a fault card:** a fault stays on for as long as its box is ticked. There are
-  six: roof marker lost, camera reference lost, IMU feed dropped, IMU saturated,
-  repeated frames, IMU clock not mapped.
+  seven: roof marker lost, camera reference lost, IMU feed dropped, IMU saturated,
+  repeated frames, IMU clock not mapped, realistic sensor errors (IMU offset and
+  noise, camera noise).
 
 ## Records (OFF vs ON with real data)
 
@@ -174,7 +184,7 @@ Unit tests (165 tests):
 python3 -m unittest discover -s tests -t .
 ```
 
-The independent test suite runs 18 scenarios and one OFF/ON pair, compares each
+The independent test suite runs 19 scenarios and one OFF/ON pair, compares each
 result with a value known in advance, and writes a report:
 
 ```sh

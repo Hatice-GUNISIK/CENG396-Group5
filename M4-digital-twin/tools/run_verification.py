@@ -59,6 +59,7 @@ PLAN_COVERAGE = [
     ("V19", "not covered", "Measured rate, jitter and latency - needs real producers"),
     ("V20", "partial", "Replay equivalence across speeds - tests/test_adapters.py; "
                        "no recorded physical trial exists to replay"),
+    ("V21", "covered", "Camera + IMU fusion: drift corrected, offset learnt, gap bridged - S20"),
 ]
 
 

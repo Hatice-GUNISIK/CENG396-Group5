@@ -213,7 +213,8 @@ class Handler(BaseHTTPRequestHandler):
                     updates["simulated_waveform"] = str(body["simulated_waveform"])
                 for switch in ("fault_marker_loss", "fault_reference_loss",
                                "fault_imu_dropout", "fault_imu_saturation",
-                               "fault_duplicates", "fault_unmapped_imu_clock"):
+                               "fault_duplicates", "fault_unmapped_imu_clock",
+                               "fault_sensor_errors"):
                     if switch in body:
                         updates[switch] = bool(body[switch])
                 if self.pipeline.recorder is not None:

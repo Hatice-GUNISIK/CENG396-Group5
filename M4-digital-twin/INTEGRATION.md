@@ -62,7 +62,8 @@ runs, M2's IMU capture) and `examples/` as a list.
 | Measurement-driven 2D structure view and live charts | **verified** against simulated and replayed data |
 | Trial recording, CSV/JSON/HTML export, reload round trip | **verified** by tests |
 | peak and time-weighted RMS with gap-aware coverage | **verified** against ten closed-form inputs (constant, sine, square, triangle, sawtooth, two-tone, step, pulse) |
-| Fault handling: marker loss, reference loss, IMU dropout, IMU saturation, duplicates, out-of-order frames, unmapped clock | **verified** by the independent suite, 56 checks |
+| Fault handling: marker loss, reference loss, IMU dropout, IMU saturation, duplicates, out-of-order frames, unmapped clock | **verified** by the independent suite, 60 checks |
+| Camera + IMU fusion per layer (drift corrected, IMU offset learnt, short marker loss bridged) | **verified** in mock by S20 and `tests/test_fusion.py`; on the rig it needs M2 and M3 on one mapped trial clock |
 | OFF/ON comparison arithmetic and comparability warnings | **verified** by tests |
 | Any physical measurement, sensor accuracy, latency or response | **not claimed** - no producer is connected |
 | M1/M2/M3 live adapters | M3 **built and tested**, and it reads all five of M3's real test outputs with no rejected record; M2 reader **built and tested** against M2's real capture, used in replay; M1 logged raw until its wire format is agreed |
@@ -91,7 +92,7 @@ python3 tools/run_verification.py            # writes verification/verification-
 python3 tools/run_verification.py --list
 ```
 
-18 scenarios plus an OFF/ON pair, all deterministic, no hardware. The report
+19 scenarios plus an OFF/ON pair, all deterministic, no hardware. The report
 states the acceptance policy in force, every expected-vs-measured value, and
 which verification-plan items remain out of reach until the producers exist.
 `tests/test_scenarios.py` includes a self-test that a deliberately wrong

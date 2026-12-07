@@ -62,7 +62,7 @@ waits at t = 0 until Space (or ▶) is pressed; Space then pauses and resumes, R
 Run the independent test suite and write the acceptance report:
 
 ```sh
-python3 tools/run_verification.py                    # 18 scenarios + the OFF/ON pair
+python3 tools/run_verification.py                    # 19 scenarios + the OFF/ON pair
 python3 tools/run_verification.py --list             # what each scenario does
 python3 tools/run_verification.py --scenario S11 --verbose
 python3 tools/run_verification.py --out ~/strata-trials/verification --json
@@ -93,6 +93,7 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 | Area | State |
 |---|---|
 | 3D structure view | Rotatable (360°) and zoomable 3D model of the rig: table, base, the "stage / floor 1" layer (floor 1 is fixed to the stage: M3's FLOOR_1 marker, or `xs = xb + xr` from M1), floor 2 and roof, driven by the measured X positions; camera markers and IMU positions drawn; unavailable layers drawn as dashed outlines, never interpolated into fiction. Geometry and travel limits are illustrative |
+| Camera + IMU fusion | Per layer, M3's camera position and M2's acceleration are combined into one displacement (`app/fusion.py`): the IMU is integrated twice between camera frames, every camera frame corrects the position and learns the IMU's constant offset (bias). The 3D view shows the fused position. A "Camera + IMU fusion" card plots, for a chosen layer, the camera, the IMU integrated twice on its own and the fused value, with the RMS difference of each to the camera and the learnt offset. See "Camera + IMU fusion" below |
 | Displacement chart | mm, signed, per-channel; `stage_relative_x` drawn dashed because it is a different reference frame; invalid samples become gaps |
 | Acceleration chart | m/s², configured sensors only: BASE, STAGE (the stage / floor 1 layer), FLOOR_2 and FLOOR_3 (roof), the names agreed with M2 |
 | Mock inputs | sine, two tones, frequency sweep, random shaking, and three real earthquake records (İzmit 1999, Kahramanmaraş 2023, İstanbul 2025) scaled so their largest displacement equals the chosen amplitude |
@@ -104,6 +105,39 @@ python3 tools/replay.py examples/cv_mock.jsonl --speed 2
 | Metrics | peak \|x\| and time-weighted RMS with gap-aware coverage and an acceptance threshold |
 | OFF/ON comparison (mock) | mock mode: every frame is computed with the stabilizer OFF and ON from the same base sample and streamed with the live data, so the comparison stops when the stream stops. A large roof reduction figure, a "reduction over time" chart with one line per floor (each can be hidden from its legend) plus the dashed "ideal reduction" line from the closed-form formula (sine input only), and an OFF/ON chart for a layer chosen in the "OFF vs ON details" card. When a record is loaded this section shows the two measured runs instead |
 | Live adapters | NDJSON over TCP with reconnect; M3 normalizer done and tested; M1 and M2 connected but logged raw. The M2 reader (`adapters/imu.py`) exists and is used for replaying M2 files; it is deliberately not wired into live mode yet (see `EXPECTATIONS.md`, `INTEGRATION.md`) |
+
+## Camera + IMU fusion
+
+Why both sensors: the camera (M3) measures position directly and does not drift, but
+only about 30 times a second, with blur on fast motion, and nothing while a marker is
+hidden. The IMU (M2) measures acceleration 100 times a second and never loses sight,
+but position from acceleration needs two integrations: v = ∫a dt, x = ∫v dt. A
+constant sensor offset b then grows as ½·b·t², so a 0.02 m/s² offset is already 1 m
+after 10 s. Each sensor is good exactly where the other is weak.
+
+Method (`app/fusion.py`, a third-order complementary filter written as an observer),
+per layer: BASE ↔ base_accel_x, FLOOR_1 ↔ stage_accel_x, FLOOR_2 ↔ floor2_accel_x,
+FLOOR_3 ↔ roof_accel_x.
+
+- On every IMU sample: `v += (a − b̂)·dt`, `x += v·dt` (trapezoid rule).
+- On every camera frame, with the error `e = z − x`: `x += L1·e·dt`, `v += L2·e·dt`,
+  `b̂ −= L3·e·dt`, where `L1 = 3ωc`, `L2 = 3ωc²`, `L3 = ωc³` and `ωc = 2π·0.5 Hz`.
+  Below 0.5 Hz the camera decides, above it the IMU; a constant IMU offset is learnt
+  (`b̂`) instead of being integrated.
+- The IMU may carry a layer alone for 1 s without a camera frame (a lost or blurred
+  marker); after that the fused value is reported as missing, not guessed.
+- Only samples on the shared trial clock are fused. An unmapped IMU clock means no
+  fusion, and the twin falls back to the camera.
+- For comparison, the IMU alone is also integrated twice with a 0.1 Hz leak so it stays
+  bounded. With an offset it settles at `b / (2π·0.1)²` away from the truth.
+
+Fused and integrated values are derived: shown live, recomputed from the recorded raw
+samples, never written to a trial as measurements, and left out of the peak/RMS
+metrics. The mock's **realistic sensor errors** switch adds a per-sensor IMU offset
+(0.012, −0.008, 0.015, 0.02 m/s²), 0.01 m/s² IMU noise and 0.05 mm camera noise.
+Scenario S20 checks the result: fused within 0.08 mm RMS of the camera on every layer,
+the IMU alone 20 mm or more away, every offset learnt within 0.002 m/s², and a 0.6 s
+roof marker loss bridged.
 
 ## Real earthquake records (mock inputs)
 
@@ -133,7 +167,7 @@ The course asks each module to work and be judged on its own. Digital Twin and A
 because it never needs a sensor to be exercised: it needs an input whose correct
 answer is already known.
 
-`tools/run_verification.py` drives 18 scenarios plus an OFF/ON pair through the
+`tools/run_verification.py` drives 19 scenarios plus an OFF/ON pair through the
 same ingestion, normalization, clock-mapping, buffering, deduplication and
 metric code the live dashboard uses, then compares each result with an
 expectation stated before the run. Where the waveform has a closed-form peak or
@@ -178,6 +212,7 @@ M4-digital-twin/
                          closed-form verification signals
     data/                the three earthquake records, processed to displacement/acceleration CSV
     faults.py            injectable failures, independent of the waveform
+    fusion.py            camera + IMU fusion per layer (complementary filter)
     scenarios.py         the independent test suite and its expectations
     model.py             F05/F06 normalized Sample and Event types
     clockmap.py          F07 source clock -> trial time

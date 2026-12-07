@@ -59,6 +59,9 @@ class ConfigError(ValueError):
     pass
 
 
+# Per-sensor accelerometer offsets for the "sensor errors" switch, in m/s2.
+SENSOR_ERROR_BIAS = (("BASE", 0.012), ("STAGE", -0.008), ("FLOOR_2", 0.015), ("FLOOR_3", 0.02))
+
 @dataclass
 class ViewConfig:
     px_per_mm: float = 6.0
@@ -73,7 +76,7 @@ class AcceptanceConfig:
     max_analysis_gap_ms: float = 250.0
     min_coverage: float = 0.6
     buffer_capacity: int = 4000
-    ui_update_hz: float = 20.0
+    ui_update_hz: float = 30.0          # browser updates per second (camera rate)
     near_zero_baseline_mm: float = 0.2
 
 
@@ -122,6 +125,7 @@ class AppConfig:
     fault_imu_saturation: bool = False
     fault_duplicates: bool = False
     fault_unmapped_imu_clock: bool = False
+    fault_sensor_errors: bool = False
     view: ViewConfig = field(default_factory=ViewConfig)
     acceptance: AcceptanceConfig = field(default_factory=AcceptanceConfig)
 
@@ -214,10 +218,16 @@ class AppConfig:
             imu_saturation_limit=0.03 if self.fault_imu_saturation else None,
             duplicate_every=10 if self.fault_duplicates else None,
             unmapped_sources=unmapped,
+            # Typical for a low-cost MEMS accelerometer and a sub-pixel marker
+            # fit; the bias differs per sensor, as it does on real hardware.
+            imu_bias_m_s2=(SENSOR_ERROR_BIAS if self.fault_sensor_errors else ()),
+            imu_noise_m_s2=0.01 if self.fault_sensor_errors else 0.0,
+            cv_noise_mm=0.05 if self.fault_sensor_errors else 0.0,
             notes="live demonstration switches",
         )
         has_any = (marker_loss or reference_loss or dropout or unmapped
-                   or self.fault_imu_saturation or self.fault_duplicates)
+                   or self.fault_imu_saturation or self.fault_duplicates
+                   or self.fault_sensor_errors)
         return plan if has_any else NO_FAULTS
 
     def clock_sources(self) -> tuple:

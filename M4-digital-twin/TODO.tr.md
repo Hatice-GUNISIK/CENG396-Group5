@@ -80,6 +80,13 @@ kopyalandı). Beşi de panelimizde tek bir kayıt reddedilmeden okunuyor.
       açılıp kapanabilen lejant, "ideal reduction" çizgisi, OFF/ON grafiği için katman
       seçimi, ayrıntılar yan karta taşındı
 - [x] Sunum için ekran görüntüleri (`screenshots/`)
+- [x] Katman başına kamera + IMU birleştirme (`app/fusion.py`): kamera kareleri
+      arasında IMU ivmesinin iki kez integrali alınıyor, kamera kaymayı düzeltiyor ve
+      IMU sapması öğreniliyor; 3D görünüm birleşik konumu kullanıyor; karşılaştırma
+      kartı; mock'ta "realistic sensor errors" anahtarı; S20 senaryosu
+- [ ] Stabilizör OFF/ON: kat başına ivme azalması ve çatı/taban ivme oranı
+- [ ] Fourier görünümü: girdi dalgasının frekans bileşenlerine ayrılması, her katın
+      spektrumu, transfer fonksiyonu ve doğal frekans
 
 30 Kasım - 3 Aralık arasında yapılanlar:
 

@@ -18,6 +18,7 @@ independently testable without any hardware.
 from __future__ import annotations
 
 import math
+import random
 import time
 from typing import Iterator, Optional
 
@@ -112,6 +113,7 @@ class SyntheticAdapter(SourceAdapter):
                                 notes="default FLOOR_3 tracking loss")
                       if loss_window_ms else NO_FAULTS)
         self.faults = faults
+        self._noise = random.Random(396)   # repeatable sensor noise
         self.loss_window_ms = loss_window_ms
 
         self._cv = CvRecordAdapter(clocks, source_override=CV_SOURCE, origin="synthetic")
@@ -201,6 +203,16 @@ class SyntheticAdapter(SourceAdapter):
         }
 
     # -- record construction ----------------------------------------------
+    def _cv_noise(self) -> float:
+        sd = self.faults.cv_noise_mm
+        return self._noise.gauss(0.0, sd) if sd else 0.0
+
+    def _imu_error(self, sensor: str) -> float:
+        error = self.faults.imu_bias(sensor)
+        if self.faults.imu_noise_m_s2:
+            error += self._noise.gauss(0.0, self.faults.imu_noise_m_s2)
+        return error
+
     def _cv_record(self, frame_id: int, t_ms: float) -> dict:
         t_s = t_ms / 1000.0
         reference_lost = self.faults.reference_lost(t_ms)
@@ -217,7 +229,7 @@ class SyntheticAdapter(SourceAdapter):
                 {
                     "name": name,
                     "id": MARKER_IDS[name],
-                    "x_mm": None if invalid else round(value, 4),
+                    "x_mm": None if invalid else round(value + self._cv_noise(), 4),
                     "confidence": 0 if invalid else 0.95,
                     "valid": not invalid,
                     "reason": "missing" if invalid else "ok",
@@ -278,7 +290,7 @@ class SyntheticAdapter(SourceAdapter):
                  if self.faults.imu_saturation_limit is not None else self.imu_full_scale_m_s2)
         readings, samples, events = [], [], []
         for sensor, channel in IMU_SENSORS:
-            value = self.accel_m_s2(sensor, t_s)
+            value = self.accel_m_s2(sensor, t_s) + self._imu_error(sensor)
             saturated = self.faults.saturated(value) or abs(value) > self.imu_full_scale_m_s2
             readings.append({"id": sensor, "ax_m_s2": None if saturated else round(value, 6),
                              "valid": not saturated,

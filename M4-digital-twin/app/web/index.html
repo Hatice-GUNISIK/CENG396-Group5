@@ -127,6 +127,28 @@
     </section>
 
 
+    <section class="ab fusion" id="fusionSection">
+      <div class="abHead">
+        <h2><span class="ttl">Camera + IMU fusion</span> <span class="unit">mm · one layer, three estimates of the same displacement</span></h2>
+        <label class="fusionPick">layer
+          <select id="fusionLayer">
+            <option value="FLOOR_3">roof</option>
+            <option value="FLOOR_2">floor 2</option>
+            <option value="FLOOR_1">stage / floor 1</option>
+            <option value="BASE">base</option>
+          </select>
+        </label>
+      </div>
+      <canvas id="fusionChart"></canvas>
+      <div class="legend" id="fusionLegend"></div>
+      <div class="fusionStats" id="fusionStats"></div>
+      <p class="hint">The camera (M3) gives position without drift, 30 times a second, and nothing while a marker is lost.
+        The IMU (M2) gives acceleration 100 times a second; integrated twice on its own it drifts, because any constant
+        offset grows with time². Fusion integrates the IMU between camera frames and lets every frame correct the
+        position and learn the IMU offset (crossover <span id="fusionWc">0.5</span> Hz). The 3D view shows the fused position.
+        Switch on <em>realistic sensor errors</em> or <em>roof marker lost</em> to see the difference.</p>
+    </section>
+
     <section class="ab hidden" id="recSection">
       <div class="abHead">
         <h2><span class="ttl">Stabilizer OFF vs ON</span> <span class="unit" id="recSub">measured, two recorded runs</span></h2>
@@ -240,6 +262,8 @@
           <em class="effect" id="eff_fault_duplicates"></em></label>
         <label><input type="checkbox" id="fault_unmapped_imu_clock"><span>IMU clock unmapped</span>
           <em class="effect" id="eff_fault_unmapped_imu_clock"></em></label>
+        <label><input type="checkbox" id="fault_sensor_errors"><span>realistic sensor errors</span>
+          <em class="effect" id="eff_fault_sensor_errors"></em></label>
       </div>
       <p class="hint error" id="faultError"></p>
     </section>

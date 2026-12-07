@@ -14,6 +14,7 @@ from collections import deque
 from itertools import islice
 from typing import List, Optional
 
+from .fusion import SOURCE as FUSION_SOURCE, FusionEngine
 from .adapters import JsonlReplayAdapter, SyntheticAdapter
 from .adapters.live import LiveAdapter
 from .buffers import BufferStore
@@ -105,6 +106,9 @@ class Pipeline:
         self._adapter = None
         self._append_counter = 0
         self._appended = deque(maxlen=20000)
+        # Camera + IMU fusion: derived per-layer displacement, recomputed from
+        # the accepted samples (never recorded as a measurement).
+        self.fusion = FusionEngine()
         # OFF/ON pairs from the mock simulation, streamed with the live data.
         self._ab_counter = 0
         self._ab = deque(maxlen=4000)
@@ -234,6 +238,7 @@ class Pipeline:
             self.rejections.clear()
             self._appended.clear()
             self._append_counter = 0
+            self.fusion.reset()
             self._ab.clear()
             self._ab_counter = 0
             self._ab_last_t = None
@@ -286,6 +291,7 @@ class Pipeline:
         "fault_imu_saturation": "IMU saturates",
         "fault_duplicates": "duplicate camera frames",
         "fault_unmapped_imu_clock": "IMU clock unmapped",
+        "fault_sensor_errors": "realistic sensor errors",
     }
 
     def update_faults(self, **switches) -> dict:
@@ -354,6 +360,10 @@ class Pipeline:
                     def _track(sample):
                         self._append_counter += 1
                         self._appended.append((self._append_counter, sample))
+                        for derived in self.fusion.feed(sample):
+                            if self.buffers.accept(derived):
+                                self._append_counter += 1
+                                self._appended.append((self._append_counter, derived))
 
                     ingest_record(
                         raw_record, buffers=self.buffers,
@@ -460,7 +470,8 @@ class Pipeline:
 
     def metrics_snapshot(self, quantity=None, interval_ms=None) -> List[dict]:
         with self._lock:
-            buffers = list(self.buffers.channels.values())
+            # Measurements only: fused and integrated channels are derived.
+            buffers = [b for b in self.buffers.channels.values() if b.source != FUSION_SOURCE]
             boundaries = list(self.recorder.boundaries_ms) if self.recorder else []
         if quantity:
             buffers = [b for b in buffers if b.quantity == quantity]
@@ -485,6 +496,7 @@ class Pipeline:
             from . import __version__
             return {
                 "server_version": __version__,
+                "fusion": self.fusion.describe(),
                 "data_origin": self.data_origin,
                 "recorded_origin": self.recorded_origin,
                 "control_mode": self.control_mode(),
@@ -518,6 +530,7 @@ class Pipeline:
                         "fault_imu_saturation": self.config.fault_imu_saturation,
                         "fault_duplicates": self.config.fault_duplicates,
                         "fault_unmapped_imu_clock": self.config.fault_unmapped_imu_clock,
+                        "fault_sensor_errors": self.config.fault_sensor_errors,
                     },
                 },
                 "waveform_catalog": _waveform_catalog(),

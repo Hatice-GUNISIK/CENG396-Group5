@@ -79,6 +79,15 @@ python3 -m app --replay examples/normalized_mock.jsonl --speed 0.5
   modunda (F) kutular gizlenir, sadece seçili kanallar görünür.
 - Sağda anlık değerler ve son pencerenin tepe ve RMS değerleri.
 
+Altında "Camera + IMU fusion": menüsünde seçilen katman için aynı yer değiştirmenin üç
+çizgisi. Gri kamera, kesikli turuncu tek başına iki kez integrali alınmış IMU, renkli
+olan 3D görünümün kullandığı birleşik değer. Altında birleşik değerin ve tek başına
+IMU'nun kameradan ne kadar uzak olduğu (RMS) ve birleştirmenin öğrendiği IMU sapması
+yazar. Mock sensörler temizken üçü neredeyse çakışır; **realistic sensor errors**
+işaretlenince tek başına IMU onlarca milimetre kayar, birleşik çizgi kameranın üstünde
+kalır; **roof marker lost** işaretlenince birleşik çatı 1 saniye IMU ile hareket etmeye
+devam eder, sonra "veri yok" gösterilir.
+
 Alt kısım, "Stabilizer OFF vs ON" (sadece mock modda):
 
 - Aynı taban hareketi iki kez hesaplanır, biri stabilizör kapalı, biri açık. İki koşu yan
@@ -116,8 +125,9 @@ Verinin yüzde 60'ından azı varsa RMS hesaplanmaz, "—" görünür.
   Sayıyı yazınca bir saniye içinde kendisi uygulanır. Geçersiz değer reddedilir,
   simülasyon durmaz.
 - **Inject a fault kartı:** arıza açılır, kutu işaretli kaldığı sürece devam eder.
-  Altı arıza var: çatı markerının kaybı, kamera referansının kaybı, IMU verisinin
-  kesilmesi, IMU'nun doyması, tekrar eden kareler, IMU saatinin eşlenmemesi.
+  Yedi arıza var: çatı markerının kaybı, kamera referansının kaybı, IMU verisinin
+  kesilmesi, IMU'nun doyması, tekrar eden kareler, IMU saatinin eşlenmemesi,
+  gerçekçi sensör hataları (IMU sapması ve gürültüsü, kamera gürültüsü).
 
 ## Kayıtlar (gerçek veriyle OFF ve ON)
 
@@ -176,7 +186,7 @@ Birim testleri (165 test):
 python3 -m unittest discover -s tests -t .
 ```
 
-Bağımsız test paketi. 18 senaryoyu ve bir OFF/ON çiftini çalıştırır, her sonucu
+Bağımsız test paketi. 19 senaryoyu ve bir OFF/ON çiftini çalıştırır, her sonucu
 önceden bilinen doğru değerle karşılaştırır, sonra rapor yazar:
 
 ```sh

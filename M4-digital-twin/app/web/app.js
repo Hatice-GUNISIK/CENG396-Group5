@@ -18,6 +18,7 @@ const CHANNEL_VAR = {
   base_accel_x: "--c-base", stage_accel_x: "--c-f1", floor1_accel_x: "--c-f1",
   floor2_accel_x: "--c-f2", roof_accel_x: "--c-f3",
 };
+const FUSED_PREFIX = "fused_", IMU_ONLY_PREFIX = "imu_int_";
 const PRETTY = {
   BASE: "base", FLOOR_1: "stage / floor 1", FLOOR_2: "floor 2", FLOOR_3: "roof",
   stage_relative_x: "stage vs base", base_accel_x: "base accel",
@@ -25,7 +26,8 @@ const PRETTY = {
   floor1_accel_x: "floor 1 accel", floor2_accel_x: "floor 2 accel", roof_accel_x: "roof accel",
 };
 const FAULT_IDS = ["fault_marker_loss", "fault_reference_loss", "fault_imu_dropout",
-  "fault_imu_saturation", "fault_duplicates", "fault_unmapped_imu_clock"];
+  "fault_imu_saturation", "fault_duplicates", "fault_unmapped_imu_clock",
+  "fault_sensor_errors"];
 // The acceleration chart's legend already says "acceleration" in its title, so
 // there the layer name alone is enough and the rows stay short.
 const SHORT_ACCEL = { base_accel_x: "base", stage_accel_x: "stage / floor 1", floor1_accel_x: "floor 1",
@@ -41,7 +43,7 @@ const STORE_KEY = "strata-m4-ui";
 const EXPECTED_SERVER = "0.5.0";
 
 /* A control the user has just changed belongs to the user until the server has
- * answered. Without this, the 20 Hz status stream would put back the old server
+ * answered. Without this, the 30 Hz status stream would put back the old server
  * value while the request is still in flight - or forever, if it failed - and
  * the user's click would silently lose. */
 const pending = new Map();      // control id -> value the user chose
@@ -87,7 +89,7 @@ function readPalette() {
   palette = {
     grid: get("--grid"), axis: get("--axis"), muted: get("--muted"),
     ink: get("--ink"), line: get("--line"), warn: get("--warn"),
-    off: get("--c-off"), on: get("--c-on"),
+    off: get("--c-off"), on: get("--c-on"), accel: get("--c-accel"),
     channel: Object.fromEntries(
       Object.entries(CHANNEL_VAR).map(([key, name]) => [key, get(name)])),
   };
@@ -177,6 +179,7 @@ function redrawCharts() {
   drawChart(el("accelChart"), shown(accelerationSeries()), "m/s²");
   drawAbStatic();
   drawRecSection();
+  drawFusion();
 }
 
 /* ---------------------------------------------------------------- charts */
@@ -263,16 +266,16 @@ function drawChart(canvas, entries, unit) {
     for (const point of entry.points) {
       if (point.t < tMin) { prev = point; continue; }
       const silent = prev !== null && point.t - prev.t > GAP_MS;
-      if (silent && start === null) missing.push([entry.channel, prev.t, point.t]);
+      if (silent && start === null) missing.push([entry, prev.t, point.t]);
       if (point.v === null) { if (start === null) start = point.t; }
-      else if (start !== null) { missing.push([entry.channel, start, point.t]); start = null; }
+      else if (start !== null) { missing.push([entry, start, point.t]); start = null; }
       prev = point;
     }
-    if (start !== null) missing.push([entry.channel, start, tMax]);
-    if (prev && prev.v !== null && tMax - prev.t > GAP_MS) missing.push([entry.channel, prev.t, tMax]);
+    if (start !== null) missing.push([entry, start, tMax]);
+    if (prev && prev.v !== null && tMax - prev.t > GAP_MS) missing.push([entry, prev.t, tMax]);
   }
-  for (const [channel, a, b] of missing) {
-    ctx.fillStyle = palette.channel[channel] || palette.warn;
+  for (const [entry, a, b] of missing) {
+    ctx.fillStyle = entry.color || palette.channel[entry.channel] || palette.warn;
     ctx.globalAlpha = 0.13;
     const x0 = xOf(Math.max(a, tMin)), x1 = xOf(b);
     ctx.fillRect(x0, pad.t, Math.max(2, x1 - x0), plotH);
@@ -292,9 +295,9 @@ function drawChart(canvas, entries, unit) {
   }
 
   for (const entry of entries) {
-    ctx.strokeStyle = palette.channel[entry.channel] || palette.muted;
-    ctx.lineWidth = { stage_relative_x: 1.3, FLOOR_3: 2.4, BASE: 2.0 }[entry.channel] || 1.7;
-    ctx.setLineDash(entry.channel === "stage_relative_x" ? [5, 4] : []);
+    ctx.strokeStyle = entry.color || palette.channel[entry.channel] || palette.muted;
+    ctx.lineWidth = entry.width || { stage_relative_x: 1.3, FLOOR_3: 2.4, BASE: 2.0 }[entry.channel] || 1.7;
+    ctx.setLineDash(entry.dash || (entry.channel === "stage_relative_x" ? [5, 4] : []));
     ctx.lineJoin = "round";
     ctx.beginPath();
     let open = false, lastT = null;
@@ -346,7 +349,7 @@ function renderLegend(node, entries) {
 }
 
 function wireLegendToggles() {
-  for (const id of ["dispLegend", "accelLegend", "abTrendLegend"]) {
+  for (const id of ["dispLegend", "accelLegend", "abTrendLegend", "fusionLegend"]) {
     el(id).addEventListener("change", (event) => {
       const item = event.target.closest("label[data-ch]");
       if (!item) return;
@@ -370,6 +373,39 @@ const node = (name, attrs, text) => {
 const orbitDefault = { yaw: Math.PI / 5, pitch: 0.30, zoom: 1 };
 const orbitCamera = { ...orbitDefault };
 let orbitState;
+
+/* Outline of a box on screen (its projected corners' convex hull), and
+ * whether two outlines overlap by more than a hair (separating-axis test). */
+function convexHull(points) {
+  const pts = points.map(([x, y]) => [x, y]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [], upper = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  for (let i = pts.length - 1; i >= 0; i -= 1) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+function hullsOverlap(a, b) {
+  for (const poly of [a, b]) {
+    for (let i = 0; i < poly.length; i += 1) {
+      const p = poly[i], q = poly[(i + 1) % poly.length];
+      const nx = q[1] - p[1], ny = p[0] - q[0];
+      const len = Math.hypot(nx, ny) || 1;
+      let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+      for (const [x, y] of a) { const d = (x * nx + y * ny) / len; aMin = Math.min(aMin, d); aMax = Math.max(aMax, d); }
+      for (const [x, y] of b) { const d = (x * nx + y * ny) / len; bMin = Math.min(bMin, d); bMax = Math.max(bMax, d); }
+      if (aMax <= bMin + 0.05 || bMax <= aMin + 0.05) return false;
+    }
+  }
+  return true;
+}
 
 function renderOrbit(svg, { parts, markers }, camera = orbitCamera) {
   const { yaw, pitch, zoom } = camera;
@@ -395,12 +431,38 @@ function renderOrbit(svg, { parts, markers }, camera = orbitCamera) {
     const rgb = hex.slice(1).match(/../g).map(v => Math.min(255, Math.round(parseInt(v, 16) * factor)));
     return `rgb(${rgb.join(",")})`;
   };
-  const faces = [];
-  for (const { x, y, z = 0, width, depth, height, color, known, shear = 0 } of parts) {
+  // Painter's algorithm per box, not per face. Sorting single faces by their
+  // average depth lets a large face (the table top) be drawn over a small box
+  // standing on it at some angles, so parts flickered in and out while the
+  // view turned. Boxes are ordered instead: two boxes that overlap on screen
+  // are ordered by a plane that separates them, which is exact for boxes that
+  // do not intersect; the camera-facing faces of a box never hide each other.
+  const view = [sine * tilt, rise, cosine * tilt];      // points at the viewer
+  const nearness = ([x, y, z]) => x * view[0] + y * view[1] + z * view[2];
+  const boxes = [];
+  for (const { x, y, z = 0, width, depth, height, color, known, shear = 0, edge, edgeWidth, hole } of parts) {
     const corners = [
       [-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1],
       [-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1],
     ].map(([a, b, c]) => project([x + a * width / 2 + b * shear / 2, y + b * height / 2, z + c * depth / 2]));
+    const faces = [];
+    const SEG = 20;
+    const holeRing = (side) => Array.from({ length: SEG }, (_, k) => {
+      const t = (k / SEG) * 2 * Math.PI;
+      return project([x - hole * Math.cos(t), y + side * height / 2, z + hole * Math.sin(t)]);
+    });
+    // The hole's inner wall: only the part facing the camera (the far side
+    // of the bore), seen through the opening. Drawn before the box's faces.
+    if (hole && known) {
+      const top = holeRing(1), bottom = holeRing(-1);
+      for (let k = 0; k < SEG; k += 1) {
+        const t = ((k + 0.5) / SEG) * 2 * Math.PI;
+        if (tilt * (Math.cos(t) * sine - Math.sin(t) * cosine) <= 0) continue;
+        const n = (k + 1) % SEG;
+        faces.push({ points: [top[k], top[n], bottom[n], bottom[k]], order: -Infinity,
+          color: shade(color, 0.55), edge: shade(color, 0.55), edgeWidth: 0.2, known: true });
+      }
+    }
     const sides = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1],
       [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
     sides.forEach((indices, index) => {
@@ -409,16 +471,93 @@ function renderOrbit(svg, { parts, markers }, camera = orbitCamera) {
       const winding = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
       if (known && winding >= 0) return;
       const light = [0.62, 1.16, 0.76, 0.88, 0.95, 0.71][index];
-      faces.push({ points, order: points.reduce((sum, point) => sum + point[2], 0) / 4,
-        color: known ? shade(color, light) : color, edge: known ? shade(color, light * 0.72) : color, known });
+      // A through hole: the top and bottom faces get a circular cut-out
+      // (drawn even-odd), so what lies behind shows through.
+      const cut = hole && known && index < 2 ? holeRing(index === 1 ? 1 : -1) : null;
+      faces.push({ points, cut, order: points.reduce((sum, point) => sum + point[2], 0) / 4,
+        color: known ? shade(color, light) : color,
+        edge: known ? (edge || shade(color, light * 0.72)) : color,
+        edgeWidth: known ? (edgeWidth || 0.55) : 0.9, known });
+    });
+    const xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]);
+    const halfX = width / 2 + Math.abs(shear) / 2;
+    boxes.push({
+      faces: faces.sort((a, b) => a.order - b.order),
+      lo: [x - halfX, y - height / 2, z - depth / 2],
+      hi: [x + halfX, y + height / 2, z + depth / 2],
+      near: nearness([x, y, z]),
+      screen: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+      hull: convexHull(corners),
     });
   }
-  for (const face of faces.sort((a, b) => a.order - b.order)) {
-    svg.appendChild(node("polygon", {
-      points: face.points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "),
-      fill: face.color, "fill-opacity": face.known ? 1 : 0.06, stroke: face.edge,
-      "stroke-width": face.known ? 0.55 : 0.9, "stroke-dasharray": face.known ? "" : "4 4",
-    }));
+
+  // Is box a drawn before box b? Only asked for boxes that overlap on screen.
+  const EPS = 0.02;
+  const behind = (a, b) => {
+    let best = -1, bestOverlap = Infinity;
+    for (let k = 0; k < 3; k += 1) {
+      if (Math.abs(view[k]) < 1e-6) continue;
+      const overlap = Math.min(a.hi[k], b.hi[k]) - Math.max(a.lo[k], b.lo[k]);
+      if (overlap <= EPS) {                          // a separating plane
+        const aBelow = a.hi[k] <= b.lo[k] + EPS;     // a on the - side of b
+        return aBelow === (view[k] > 0);
+      }
+      if (overlap < bestOverlap) { bestOverlap = overlap; best = k; }
+    }
+    if (best < 0) return a.near < b.near;
+    // Intersecting boxes: treat the axis of least overlap as the separating one.
+    const centreA = (a.lo[best] + a.hi[best]) / 2, centreB = (b.lo[best] + b.hi[best]) / 2;
+    return (centreA < centreB) === (view[best] > 0);
+  };
+  const n = boxes.length;
+  const after = Array.from({ length: n }, () => []);
+  const indegree = new Array(n).fill(0);
+  for (let i = 0; i < n; i += 1) {
+    const A = boxes[i].screen;
+    for (let j = i + 1; j < n; j += 1) {
+      const B = boxes[j].screen;
+      if (A[2] <= B[0] || B[2] <= A[0] || A[3] <= B[1] || B[3] <= A[1]) continue;
+      if (!hullsOverlap(boxes[i].hull, boxes[j].hull)) continue;
+      if (behind(boxes[i], boxes[j])) { after[i].push(j); indegree[j] += 1; }
+      else { after[j].push(i); indegree[i] += 1; }
+    }
+  }
+  // Kahn's algorithm, farthest ready box first; a cycle (only possible with
+  // intersecting boxes) is broken at its farthest box.
+  const done = new Array(n).fill(false);
+  const ordered = [];
+  for (let step = 0; step < n; step += 1) {
+    let pick = -1;
+    for (let i = 0; i < n; i += 1) {
+      if (done[i] || indegree[i] > 0) continue;
+      if (pick < 0 || boxes[i].near < boxes[pick].near) pick = i;
+    }
+    if (pick < 0) {
+      for (let i = 0; i < n; i += 1) {
+        if (!done[i] && (pick < 0 || boxes[i].near < boxes[pick].near)) pick = i;
+      }
+    }
+    done[pick] = true;
+    ordered.push(boxes[pick]);
+    for (const j of after[pick]) indegree[j] -= 1;
+  }
+
+  const ringPath = (pts) => "M" + pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L") + "Z";
+  for (const box of ordered) {
+    for (const face of box.faces) {
+      if (face.cut) {
+        svg.appendChild(node("path", {
+          d: ringPath(face.points) + ringPath(face.cut), "fill-rule": "evenodd",
+          fill: face.color, stroke: face.edge, "stroke-width": face.edgeWidth,
+        }));
+        continue;
+      }
+      svg.appendChild(node("polygon", {
+        points: face.points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "),
+        fill: face.color, "fill-opacity": face.known ? 1 : 0.06, stroke: face.edge,
+        "stroke-width": face.edgeWidth, "stroke-dasharray": face.known ? "" : "4 4",
+      }));
+    }
   }
   if (cosine > 0.45 && Math.abs(pitch) < 0.85) {
     for (const marker of markers) {
@@ -462,33 +601,37 @@ function buildTwinModel(positions, waiting) {
   const parts = [];
   const steel = "#a3adb4";
   const darkSteel = "#44525c";
-  const deck = "#bc956a";
   const gap = waiting ? palette.muted : palette.warn;
-  const add = (x, y, z, width, height, depth, color, known = true, shear = 0) =>
-    parts.push({ x, y, z, width, height, depth, color: known ? color : gap, known, shear });
+  const add = (x, y, z, width, height, depth, color, known = true, shear = 0, style = {}) =>
+    parts.push({ x, y, z, width, height, depth, color: known ? color : gap, known, shear, ...style });
+  const wood = "#b8895a";                   // table top
+  const plate = "#f6f6f3";                  // floor plates: white, grey edge, centre hole
+  const plateEdge = { edge: "#8a9096", edgeWidth: 0.9, hole: 5 };
+  const column = "#1d1d1f";
+  const carriage = "#c8302c";               // rail carriages under the base and the stage
 
   // Fixed bench and end stops for the manually moved lower carriage.
-  add(0, -106, 0, 226, 11, 144, darkSteel);
+  add(0, -106, 0, 226, 11, 144, wood);
   for (const x of [-orbitRig.baseStop, orbitRig.baseStop]) {
-    for (const z of [-58, 58]) add(x, -126, z, 9, 33, 9, darkSteel);
-    add(x, -91, 0, orbitRig.baseStopWidth, 16, 105, "#a86b43");
+    for (const z of [-58, 58]) add(x, -127, z, 9, 31, 9, darkSteel);
+    add(x, -91.5, 0, orbitRig.baseStopWidth, 18, 105, "#a86b43");
   }
-  for (const z of [-38, 38]) add(0, -94, z, 185, 6, 6, steel);
+  for (const z of [-38, 38]) add(0, -97.5, z, 183, 6, 6, steel);       // on the table
 
   const baseKnown = positions.base !== null;
   const base = positions.base ?? 0;
-  add(base, -81, 0, orbitRig.baseWidth, 9, 104, darkSteel, baseKnown);
+  add(base, -81, 0, orbitRig.baseWidth, 9, 104, wood, baseKnown);
   for (const z of [-38, 38]) {
-    for (const x of [-46, 46]) add(base + x, -88, z, 17, 6, 13, steel, baseKnown);
+    for (const x of [-46, 46]) add(base + x, -90, z, 17, 9, 13, carriage, baseKnown);   // rail to base
   }
   for (const z of [-31, 31]) {
-    add(base, -70, z, 146, 5, 5, steel, baseKnown);
+    add(base, -74, z, 140, 5, 5, steel, baseKnown);                // on the base
     for (const x of [-orbitRig.stageStop, orbitRig.stageStop]) {
-      add(base + x, -66, z, orbitRig.stageStopWidth, 13, 10, "#a86b43", baseKnown);
+      add(base + x, -68.5, z, orbitRig.stageStopWidth, 16, 10, "#a86b43", baseKnown);
     }
   }
   // Actuator housing and linkage show the relation between the two stages.
-  add(base - 58, -68, -44, 23, 17, 17, "#3d5964", baseKnown);
+  add(base - 58, -70.5, -44, 23, 12, 16, "#3d5964", baseKnown);
   const stage = positions.floors[0];
   if (baseKnown && stage !== null) {
     const left = base - 46, right = stage;
@@ -496,31 +639,28 @@ function buildTwinModel(positions, waiting) {
   } else {
     add(base - 24, -68, -44, 45, 4, 4, steel, false);
   }
-  add(stage ?? 0, -60, 0, orbitRig.stageWidth, 8, 88, steel, stage !== null);
+  add(stage ?? 0, -60, 0, orbitRig.stageWidth, 8, 88, wood, stage !== null);
   for (const z of [-31, 31]) {
-    for (const x of [-34, 34]) add((stage ?? 0) + x, -66, z, 13, 4, 10, darkSteel, stage !== null);
+    for (const x of [-34, 34]) add((stage ?? 0) + x, -67.75, z, 13, 7.5, 10, carriage, stage !== null);   // rail to stage
   }
 
   // Floor 1 is bolted to the upper stage. Flexible uprights connect
   // adjacent measured floors and lean as their X displacement diverges.
-  const elevations = [-51, 6, 63];
+  // Square floor plates (77 x 77) with corner columns; the columns are
+  // 62.5 tall, the storey 69.5. Illustrative until the rig is measured.
+  const FLOOR = 77, COLUMN = 62.5, PLATE = 7, CORNER = 31;
+  const elevations = [-52.5, -52.5 + COLUMN + PLATE, -52.5 + 2 * (COLUMN + PLATE)];   // floor 1 rests on the stage
   positions.floors.forEach((x, i) => {
     const y = elevations[i];
-    add(x ?? 0, y, 0, 108, 7, 77, deck, x !== null);
-    add(x ?? 0, y - 4.1, 0, 107, 1.2, 76, "#775b42", x !== null);
-    if (x !== null) {
-      for (const dx of [-46, 46]) {
-        for (const z of [-31, 31]) add(x + dx, y + 3.9, z, 3, 0.7, 3, steel);
-      }
-    }
+    add(x ?? 0, y, 0, FLOOR, PLATE, FLOOR, plate, x !== null, 0, plateEdge);
     if (i === 0) return;
     const below = positions.floors[i - 1];
     const known = x !== null && below !== null;
     const lowerX = below ?? 0, upperX = x ?? 0;
-    for (const offset of [-45, 45]) {
-      for (const z of [-31, 31]) {
+    for (const offset of [-CORNER, CORNER]) {
+      for (const z of [-CORNER, CORNER]) {
         add((lowerX + upperX) / 2 + offset, (elevations[i - 1] + y) / 2,
-          z, 4, y - elevations[i - 1] - 7, 4, steel, known, upperX - lowerX);
+          z, 4, y - elevations[i - 1] - PLATE, 4, column, known, upperX - lowerX);
       }
     }
   });
@@ -528,25 +668,39 @@ function buildTwinModel(positions, waiting) {
   // The camera faces the +Z side. Marker mounts are illustrated; the model
   // uses M3's target identities, without asserting physical mount dimensions.
   const markers = [];
-  const marker = (id, x, y, z, fixed = false) => {
-    add(x ?? 0, y, z, 14, 14, 2, "#dce4dd", x !== null);
-    if (x !== null) {
-      add(x, y, z + 1.6, 9, 9, 1, "#15232c");
-      markers.push({ id, x, y, z: z + 2.2, fixed });
-    }
+  // M3's ArUco markers (DICT_4X4_50): a white quiet zone, a black border
+  // one cell wide and the 4 x 4 code of that ID (1 = black cell).
+  const marker = (id, x, y, z) => {
+    add(x ?? 0, y, z, 14, 14, 2, "#f4f4f1", x !== null);
+    if (x === null) return;
+    const cell = 1.8;
+    add(x, y, z + 1.6, 6 * cell, 6 * cell, 0.6, "#111214");
+    ARUCO_4X4[id].forEach((row, r) => [...row].forEach((bit, c) => {
+      if (bit === "0") {
+        add(x + (c - 1.5) * cell, y + (1.5 - r) * cell, z + 2.4, cell, cell, 0.4, "#f4f4f1");
+      }
+    }));
   };
-  marker(0, -99, -98, 74, true);
-  marker(1, 99, -98, 74, true);
+  marker(0, -99, -98, 74);
+  marker(1, 99, -98, 74);
   marker(10, positions.base, -81, 54);
-  positions.floors.forEach((x, i) => marker(21 + i, x, elevations[i], 40));
+  // Bottom edge level with the plate's underside, so floor 1's marker clears the stage.
+  positions.floors.forEach((x, i) => marker(21 + i, x, elevations[i] + 3.5, 40));
 
   // M2's planned sensor locations: lower base, common stage/floor 1,
   // floor 2 and roof. The boxes do not imply those sensors are online.
-  add(base + 43, -75, -28, 18, 4, 12, "#427d67", baseKnown);
+  add(base + 43, -74.5, -16, 18, 4, 12, "#427d67", baseKnown);   // between the rails
   positions.floors.forEach((x, i) =>
-    add((x ?? 0) + 29, elevations[i] + 5, -21, 15, 4, 11, "#427d67", x !== null));
+    add((x ?? 0) + 29, elevations[i] + 5.5, -21, 15, 4, 11, "#427d67", x !== null));
   return { parts, markers };
 }
+
+// Bit patterns of the ArUco DICT_4X4_50 markers M3 uses, generated with OpenCV.
+const ARUCO_4X4 = {
+  0: ["0100", "1010", "1100", "1101"], 1: ["1111", "0000", "0110", "0101"],
+  10: ["0000", "0110", "0110", "1110"], 21: ["0100", "1111", "1101", "0100"],
+  22: ["0011", "0011", "0010", "1010"], 23: ["0010", "0010", "0111", "1101"],
+};
 
 const clampZoom = (zoom) => Math.max(0.5, Math.min(3, zoom));
 
@@ -621,13 +775,20 @@ function renderStructure(state) {
   svg.setAttribute("viewBox", "0 0 420 330");
   const by = {};
   for (const channel of state.channels) by[channel.channel] = channel;
-  const value = (key) => {
+  const measured = (key) => {
     const channel = by[key];
     return channel && channel.last_valid && channel.last_value !== null
       ? channel.last_value : null;
   };
+  // Each layer shows its camera + IMU fused position when there is one: it
+  // updates with the IMU between camera frames and bridges a short marker
+  // loss. Without a fused value (no IMU, unsynchronized clock) the camera's.
+  const value = (key) => {
+    const fused = measured(FUSED_PREFIX + key);
+    return fused !== null ? fused : measured(key);
+  };
   const baseValue = value("BASE");
-  const stageRelative = value("stage_relative_x");
+  const stageRelative = measured("stage_relative_x");
   const stageAbsolute = baseValue !== null && stageRelative !== null
     ? baseValue + stageRelative : null;
   // Floor 1 is fixed to the stage: its position is the camera's FLOOR_1
@@ -648,6 +809,7 @@ function renderValues(state) {
   // Every layer's acceleration is listed under the acceleration chart; here
   // only the roof's stays, to keep this column short.
   const channels = [...state.channels]
+    .filter((c) => c.source !== "fusion")
     .filter((c) => c.quantity !== "acceleration" || c.channel === "roof_accel_x")
     .sort((a, b) => (order[a.channel] ?? 99) - (order[b.channel] ?? 99));
 
@@ -738,7 +900,8 @@ function renderEvents(payload) {
  * camera reference, a saturated sensor. The source health alone would call
  * that "nominal". */
 function missingData(state) {
-  const gone = (state && state.channels || []).filter((c) => !c.last_valid);
+  const gone = (state && state.channels || [])
+    .filter((c) => !c.last_valid && c.source !== "fusion");
   if (!gone.length) return [];
   const cameraLost = gone.filter((c) => c.last_reason === "reference_lost");
   const notes = [];
@@ -1321,6 +1484,7 @@ function repaint(payload) {
   renderEffects(payload.state, payload.health, status);
   renderAb(payload, newAb);
   renderRecords(status);
+  renderFusionStats(status);
 
   const displacement = displacementSeries();
   const acceleration = accelerationSeries();
@@ -1328,6 +1492,7 @@ function repaint(payload) {
   renderLegend(el("dispLegend"), displacement);
   drawChart(el("accelChart"), shown(acceleration), "m/s²");
   renderLegend(el("accelLegend"), acceleration);
+  drawFusion();
 }
 
 async function post(route, body) {
@@ -1937,6 +2102,102 @@ function drawRecChart() {
   }
 }
 
+/* --------------------------------------------------------------- fusion */
+/* One layer, three estimates of the same displacement: what the camera
+ * measured, the IMU integrated twice on its own, and the two fused. */
+let fusionLayer = ["FLOOR_3", "FLOOR_2", "FLOOR_1", "BASE"].includes(readPrefs().fusionLayer)
+  ? readPrefs().fusionLayer : "FLOOR_3";
+const FUSION_LINES = [
+  { key: "cam", label: "camera (M3)", channel: (L) => L, source: (s) => s !== "fusion" },
+  { key: "imu", label: "IMU only, integrated twice (M2)", channel: (L) => IMU_ONLY_PREFIX + L,
+    source: (s) => s === "fusion" },
+  { key: "fused", label: "fused (camera + IMU)", channel: (L) => FUSED_PREFIX + L,
+    source: (s) => s === "fusion" },
+];
+
+function fusionStyle(key) {
+  if (key === "cam") return { color: palette.muted, width: 3.2, dash: [] };
+  if (key === "imu") return { color: palette.accel, width: 1.5, dash: [5, 4] };
+  return { color: palette.channel[fusionLayer] || palette.ink, width: 1.6, dash: [] };
+}
+
+function fusionEntries() {
+  return FUSION_LINES.map((line) => {
+    const channel = line.channel(fusionLayer);
+    const entry = [...series.values()].find((e) => e.channel === channel && line.source(e.source));
+    return entry ? { ...entry, key: line.key, ...fusionStyle(line.key) } : null;
+  }).filter(Boolean);
+}
+
+function drawFusion() {
+  const canvas = el("fusionChart");
+  if (!canvas) return;
+  const entries = fusionEntries().filter((e) => !hiddenChannels.has(`fusion:${e.key}`));
+  drawChart(canvas, entries, "mm");
+  const legend = el("fusionLegend");
+  const keys = FUSION_LINES.map((l) => l.key + (hiddenChannels.has(`fusion:${l.key}`) ? "-" : "")).join(",")
+    + fusionLayer + (palette.muted || "");
+  if (legend.dataset.keys === keys) return;
+  legend.dataset.keys = keys;
+  legend.innerHTML = FUSION_LINES.map((line) => {
+    const st = fusionStyle(line.key);
+    const off = hiddenChannels.has(`fusion:${line.key}`);
+    return `<label data-ch="fusion:${line.key}" class="${off ? "off" : ""}" title="show or hide ${line.label}">
+      <input type="checkbox" class="lgToggle"${off ? "" : " checked"}><svg class="sw" width="22" height="8"
+      aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke="${st.color}" stroke-width="${Math.min(st.width, 3)}"
+      stroke-dasharray="${st.dash.join(" ")}"/></svg><span class="nm">${line.label}</span></label>`;
+  }).join("");
+}
+
+/* Root-mean-square difference to the camera over the visible window, at the
+ * camera's own timestamps (the camera is the drift-free reference). */
+function fusionError(entry, camera) {
+  if (!entry || !camera) return null;
+  const tMin = camera.points.length ? camera.points[camera.points.length - 1].t - windowSpanMs : 0;
+  const at = new Map();
+  for (const p of entry.points) if (p.v !== null && p.t >= tMin) at.set(p.t, p.v);
+  let sum = 0, n = 0;
+  for (const p of camera.points) {
+    if (p.t < tMin || p.v === null || !at.has(p.t)) continue;
+    const d = at.get(p.t) - p.v; sum += d * d; n += 1;
+  }
+  return n >= 10 ? Math.sqrt(sum / n) : null;
+}
+
+function renderFusionStats(st) {
+  const info = st && st.fusion;
+  if (!info) return;
+  el("fusionWc").textContent = info.crossover_hz;
+  const layer = (info.layers || {})[fusionLayer];
+  const entries = Object.fromEntries(fusionEntries().map((e) => [e.key, e]));
+  const fused = fusionError(entries.fused, entries.cam);
+  const imu = fusionError(entries.imu, entries.cam);
+  const mm = (v) => (v === null ? "—" : `${v < 1 ? v.toFixed(3) : v.toFixed(1)} mm`);
+  const parts = [];
+  if (!layer) parts.push(`<span class="muted">waiting for samples…</span>`);
+  else if (!layer.has_imu) parts.push(`<span class="muted">no synchronized IMU for ${PRETTY[fusionLayer] || fusionLayer}: the twin shows the camera alone</span>`);
+  else if (!layer.has_camera) parts.push(`<span class="muted">waiting for a camera position</span>`);
+  else {
+    parts.push(`<span>fused vs camera <b>${mm(fused)}</b> RMS</span>`);
+    parts.push(`<span>IMU alone vs camera <b>${mm(imu)}</b> RMS</span>`);
+    const bias = layer.bias_estimate_m_s2;
+    parts.push(`<span>learnt IMU offset <b>${bias === null ? "—" : `${bias >= 0 ? "+" : ""}${bias.toFixed(4)} m/s²`}</b></span>`);
+  }
+  el("fusionStats").innerHTML = parts.join("");
+}
+
+function wireFusion() {
+  const select = el("fusionLayer");
+  select.value = fusionLayer;
+  select.addEventListener("change", () => {
+    fusionLayer = select.value;
+    writePrefs({ fusionLayer });
+    select.blur();
+    drawFusion();
+    renderFusionStats(status);
+  });
+}
+
 function wireAbLayer() {
   const select = el("abLayer");
   select.value = abLayer;
@@ -2013,6 +2274,7 @@ if (readPrefs().focus) setFocus(true);
 wire();
 wireRecords();
 wireAbLayer();
+wireFusion();
 wireLegendToggles();
 connect();
 refreshMetrics();
