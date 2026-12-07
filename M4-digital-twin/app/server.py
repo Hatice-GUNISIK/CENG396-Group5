@@ -160,7 +160,10 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/record/compare":
             record_id = (query.get("id") or [""])[0]
             try:
-                self._send_json(self.pipeline.records.compare(record_id))
+                acceptance = self.pipeline.config.acceptance
+                self._send_json(self.pipeline.records.compare(
+                    record_id, max_gap_ms=acceptance.max_analysis_gap_ms,
+                    min_coverage=acceptance.min_coverage))
             except RecordError as exc:
                 self._send_json({"error": str(exc)}, status=404)
             return

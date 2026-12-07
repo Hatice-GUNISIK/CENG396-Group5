@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from app.config import AppConfig
@@ -69,6 +70,31 @@ class RecordStoreTests(unittest.TestCase):
         self.assertAlmostEqual(roof["change_pct"], -70.0, delta=0.5)
         self.assertEqual(result["warnings"], [])
         self.assertTrue(self.store.read(record)["complete"])
+
+    def test_single_roof_sample_does_not_report_reduction(self):
+        record = self.store.create()["id"]
+        _write_run(self.root / record / "off", 10, 1.4)
+        _write_run(self.root / record / "on", 10, 1.4)
+        path = self.root / record / "on" / "measurements.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        roof_rows = [row for row in rows if row["channel"] == "FLOOR_3"]
+        for row in roof_rows[1:]:
+            row.update(value=None, valid=False)
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        result = self.store.compare(record)
+        roof = next(floor for floor in result["floors"] if floor["channel"] == "FLOOR_3")
+        self.assertIsNone(roof["on"]["rms"])
+        self.assertIsNone(roof["change_pct"])
+        self.assertTrue(any("FLOOR_3 ON: insufficient" in item for item in result["warnings"]))
+
+    def test_repeated_retakes_in_same_second_are_archived(self):
+        record = self.store.create()["id"]
+        target = self.root / record / "off"
+        with patch("app.records.time.strftime", return_value="fixed"):
+            for _ in range(2):
+                _write_run(target, 10, 1.4)
+                self.store.prepare_run(record, "off")
+        self.assertEqual(len(list((target.parent / "_discarded").iterdir())), 2)
 
     def test_different_shaking_is_flagged(self):
         record = self.store.create()["id"]
