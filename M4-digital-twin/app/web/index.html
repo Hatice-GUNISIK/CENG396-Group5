@@ -95,6 +95,11 @@
     <section class="stage">
       <div class="stageView">
         <h2><span class="ttl">Measured front view</span> <span class="scale" id="scaleNote">—</span></h2>
+        <div class="twinControls">
+          <button id="twinOrbit" type="button" aria-pressed="false">3D view</button>
+          <button id="twinHome" type="button" hidden>Reset view</button>
+        </div>
+        <p id="twinHelp" class="hint" hidden>Drag to rotate 360°. Use arrow keys to rotate and + / − to zoom. Only X displacement is measured. The 3D drawing uses illustrative travel limits; charts retain measured values.</p>
         <div class="twinWrap">
           <svg id="structure" viewBox="0 0 420 330" role="img"
                aria-label="Measured one-axis structure view"></svg>

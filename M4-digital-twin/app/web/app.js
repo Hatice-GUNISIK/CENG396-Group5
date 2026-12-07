@@ -124,7 +124,7 @@ function fitTwin() {
   svg.setAttribute("viewBox", "0 0 420 330");
   const s = svg.getBoundingClientRect(), c = charts.getBoundingClientRect();
   const besideIt = c.top < s.bottom && c.left > s.left;
-  if (besideIt && s.width > 0) {
+  if (!svg.classList.contains("orbit") && besideIt && s.width > 0) {
     const target = Math.round(c.bottom - s.top);
     if (target > s.height && target < 1000) {
       svg.style.width = `${Math.round(s.width)}px`;     // width stays as it was
@@ -381,7 +381,240 @@ const BASE_Y = 240, BASE_W = 180, BASE_H = 17;
 const TABLE_Y = 282;
 const CENTRE = 250, GUTTER = 62, HALF_LIMIT = 150;
 
+const orbitDefault = { yaw: Math.PI / 5, pitch: 0.30, zoom: 1 };
+let orbitCamera = { ...orbitDefault };
+let orbitEnabled = false;
+let orbitState;
+let orbitDrag;
+
+function renderOrbit(svg, { parts, markers }) {
+  const { yaw, pitch, zoom } = orbitCamera;
+  const cosine = Math.cos(yaw), sine = Math.sin(yaw);
+  const tilt = Math.cos(pitch), rise = Math.sin(pitch);
+  const project = ([x, y, z]) => {
+    const depth = x * sine + z * cosine;
+    return [210 + zoom * (x * cosine - z * sine),
+      143 - zoom * (y * tilt - depth * rise), y * rise + depth * tilt];
+  };
+  const gridLine = (a, b, opacity) => {
+    const [x1, y1] = project(a), [x2, y2] = project(b);
+    svg.appendChild(node("line", { x1, y1, x2, y2, stroke: palette.axis, "stroke-opacity": opacity }));
+  };
+  for (let tick = -120; tick <= 120; tick += 24) {
+    gridLine([tick, -143, -96], [tick, -143, 96], tick === 0 ? 0.36 : 0.16);
+  }
+  for (let tick = -96; tick <= 96; tick += 24) {
+    gridLine([-120, -143, tick], [120, -143, tick], tick === 0 ? 0.36 : 0.16);
+  }
+  const shade = (hex, factor) => {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+    const rgb = hex.slice(1).match(/../g).map(v => Math.min(255, Math.round(parseInt(v, 16) * factor)));
+    return `rgb(${rgb.join(",")})`;
+  };
+  const faces = [];
+  for (const { x, y, z = 0, width, depth, height, color, known, shear = 0 } of parts) {
+    const corners = [
+      [-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1],
+      [-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1],
+    ].map(([a, b, c]) => project([x + a * width / 2 + b * shear / 2, y + b * height / 2, z + c * depth / 2]));
+    const sides = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1],
+      [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
+    sides.forEach((indices, index) => {
+      const points = indices.map(i => corners[i]);
+      const [a, b, c] = points;
+      const winding = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (known && winding >= 0) return;
+      const light = [0.62, 1.16, 0.76, 0.88, 0.95, 0.71][index];
+      faces.push({ points, order: points.reduce((sum, point) => sum + point[2], 0) / 4,
+        color: known ? shade(color, light) : color, edge: known ? shade(color, light * 0.72) : color, known });
+    });
+  }
+  for (const face of faces.sort((a, b) => a.order - b.order)) {
+    svg.appendChild(node("polygon", {
+      points: face.points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "),
+      fill: face.color, "fill-opacity": face.known ? 1 : 0.06, stroke: face.edge,
+      "stroke-width": face.known ? 0.55 : 0.9, "stroke-dasharray": face.known ? "" : "4 4",
+    }));
+  }
+  if (cosine > 0.45 && Math.abs(pitch) < 0.85) {
+    for (const marker of markers) {
+      const [x, y] = project([marker.x, marker.y, marker.z]);
+      svg.appendChild(node("text", { x, y: y + 1.6, fill: "#e9f1ed",
+        "font-size": 4.7, "font-weight": "bold", "text-anchor": "middle" }, marker.id));
+    }
+  }
+}
+
+// Schematic dimensions, not measured actuator stroke or safety limits.
+const orbitRig = {
+  baseWidth: 150, baseStop: 95, baseStopWidth: 7,
+  stageWidth: 121, stageStop: 73, stageStopWidth: 6,
+  unitsPerMm: 1.25, maxFloorDrift: 11,
+};
+
+function orbitPositions(baseMm, floorMm) {
+  const rig = orbitRig;
+  let limited = false;
+  const constrain = (mm, reference, travel) => {
+    if (!Number.isFinite(mm)) return null;
+    const projected = mm * rig.unitsPerMm;
+    const relative = projected - reference;
+    limited ||= Math.abs(relative) > travel;
+    return reference + Math.max(-travel, Math.min(travel, relative));
+  };
+  const baseTravel = rig.baseStop - (rig.baseWidth + rig.baseStopWidth) / 2;
+  const stageTravel = rig.stageStop - (rig.stageWidth + rig.stageStopWidth) / 2;
+  const base = constrain(baseMm, 0, baseTravel);
+  let reference = base ?? 0;
+  const floors = floorMm.map((mm, index) => {
+    const x = constrain(mm, reference, index === 0 ? stageTravel : rig.maxFloorDrift);
+    if (x !== null) reference = x;
+    return x;
+  });
+  return { base, floors, limited };
+}
+
+function buildTwinModel(positions, waiting) {
+  const parts = [];
+  const steel = "#a3adb4";
+  const darkSteel = "#44525c";
+  const deck = "#bc956a";
+  const gap = waiting ? palette.muted : palette.warn;
+  const add = (x, y, z, width, height, depth, color, known = true, shear = 0) =>
+    parts.push({ x, y, z, width, height, depth, color: known ? color : gap, known, shear });
+
+  // Fixed bench and end stops for the manually moved lower carriage.
+  add(0, -106, 0, 226, 11, 144, darkSteel);
+  for (const x of [-orbitRig.baseStop, orbitRig.baseStop]) {
+    for (const z of [-58, 58]) add(x, -126, z, 9, 33, 9, darkSteel);
+    add(x, -91, 0, orbitRig.baseStopWidth, 16, 105, "#a86b43");
+  }
+  for (const z of [-38, 38]) add(0, -94, z, 185, 6, 6, steel);
+
+  const baseKnown = positions.base !== null;
+  const base = positions.base ?? 0;
+  add(base, -81, 0, orbitRig.baseWidth, 9, 104, darkSteel, baseKnown);
+  for (const z of [-38, 38]) {
+    for (const x of [-46, 46]) add(base + x, -88, z, 17, 6, 13, steel, baseKnown);
+  }
+  for (const z of [-31, 31]) {
+    add(base, -70, z, 146, 5, 5, steel, baseKnown);
+    for (const x of [-orbitRig.stageStop, orbitRig.stageStop]) {
+      add(base + x, -66, z, orbitRig.stageStopWidth, 13, 10, "#a86b43", baseKnown);
+    }
+  }
+  // Actuator housing and linkage show the relation between the two stages.
+  add(base - 58, -68, -44, 23, 17, 17, "#3d5964", baseKnown);
+  const stage = positions.floors[0];
+  if (baseKnown && stage !== null) {
+    const left = base - 46, right = stage;
+    add((left + right) / 2, -68, -44, Math.max(3, Math.abs(right - left)), 4, 4, steel);
+  } else {
+    add(base - 24, -68, -44, 45, 4, 4, steel, false);
+  }
+  add(stage ?? 0, -60, 0, orbitRig.stageWidth, 8, 88, steel, stage !== null);
+  for (const z of [-31, 31]) {
+    for (const x of [-34, 34]) add((stage ?? 0) + x, -66, z, 13, 4, 10, darkSteel, stage !== null);
+  }
+
+  // Floor 1 is bolted to the upper stage. Flexible uprights connect
+  // adjacent measured floors and lean as their X displacement diverges.
+  const elevations = [-51, 6, 63];
+  positions.floors.forEach((x, i) => {
+    const y = elevations[i];
+    add(x ?? 0, y, 0, 108, 7, 77, deck, x !== null);
+    add(x ?? 0, y - 4.1, 0, 107, 1.2, 76, "#775b42", x !== null);
+    if (x !== null) {
+      for (const dx of [-46, 46]) {
+        for (const z of [-31, 31]) add(x + dx, y + 3.9, z, 3, 0.7, 3, steel);
+      }
+    }
+    if (i === 0) return;
+    const below = positions.floors[i - 1];
+    const known = x !== null && below !== null;
+    const lowerX = below ?? 0, upperX = x ?? 0;
+    for (const offset of [-45, 45]) {
+      for (const z of [-31, 31]) {
+        add((lowerX + upperX) / 2 + offset, (elevations[i - 1] + y) / 2,
+          z, 4, y - elevations[i - 1] - 7, 4, steel, known, upperX - lowerX);
+      }
+    }
+  });
+
+  // The camera faces the +Z side. Marker mounts are illustrated; the model
+  // uses M3's target identities, without asserting physical mount dimensions.
+  const markers = [];
+  const marker = (id, x, y, z, fixed = false) => {
+    add(x ?? 0, y, z, 14, 14, 2, "#dce4dd", x !== null);
+    if (x !== null) {
+      add(x, y, z + 1.6, 9, 9, 1, "#15232c");
+      markers.push({ id, x, y, z: z + 2.2, fixed });
+    }
+  };
+  marker(0, -99, -98, 74, true);
+  marker(1, 99, -98, 74, true);
+  marker(10, positions.base, -81, 54);
+  positions.floors.forEach((x, i) => marker(21 + i, x, elevations[i], 40));
+
+  // M2's planned sensor locations: lower base, common stage/floor 1,
+  // floor 2 and roof. The boxes do not imply those sensors are online.
+  add(base + 43, -75, -28, 18, 4, 12, "#427d67", baseKnown);
+  positions.floors.forEach((x, i) =>
+    add((x ?? 0) + 29, elevations[i] + 5, -21, 15, 4, 11, "#427d67", x !== null));
+  return { parts, markers };
+}
+
+function refreshOrbit() {
+  if (orbitState) renderStructure(orbitState);
+}
+
+function moveOrbit(yaw, pitch, zoom = 0) {
+  orbitCamera.yaw = (orbitCamera.yaw + yaw) % (2 * Math.PI);
+  orbitCamera.pitch = Math.max(-1.35, Math.min(1.35, orbitCamera.pitch + pitch));
+  orbitCamera.zoom = Math.max(0.65, Math.min(1.55, orbitCamera.zoom + zoom));
+  refreshOrbit();
+}
+
+el("twinOrbit").addEventListener("click", () => {
+  orbitEnabled = !orbitEnabled;
+  el("twinOrbit").setAttribute("aria-pressed", String(orbitEnabled));
+  el("twinOrbit").textContent = orbitEnabled ? "Front view" : "3D view";
+  document.querySelector(".stageView .ttl").textContent = orbitEnabled ? "3D structure view" : "Measured front view";
+  el("twinHome").hidden = el("twinHelp").hidden = !orbitEnabled;
+  const svg = el("structure");
+  svg.classList.toggle("orbit", orbitEnabled);
+  svg.setAttribute("tabindex", orbitEnabled ? "0" : "-1");
+  svg.setAttribute("aria-label", orbitEnabled ? "Rotatable 3D model with measured X displacement" : "Measured one-axis structure view");
+  fitTwin();
+  refreshOrbit();
+});
+el("twinHome").addEventListener("click", () => {
+  orbitCamera = { ...orbitDefault };
+  refreshOrbit();
+});
+const orbitSvg = el("structure");
+orbitSvg.addEventListener("pointerdown", event => {
+  if (!orbitEnabled || event.button !== 0) return;
+  orbitDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  orbitSvg.setPointerCapture(event.pointerId);
+});
+orbitSvg.addEventListener("pointermove", event => {
+  if (!orbitEnabled || orbitDrag?.id !== event.pointerId) return;
+  moveOrbit((event.clientX - orbitDrag.x) * 0.012, (event.clientY - orbitDrag.y) * 0.009);
+  orbitDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+});
+orbitSvg.addEventListener("lostpointercapture", () => { orbitDrag = null; });
+orbitSvg.addEventListener("keydown", event => {
+  const moves = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, 0.12],
+    ArrowDown: [0, -0.12], "+": [0, 0, 0.1], "=": [0, 0, 0.1], "-": [0, 0, -0.1] };
+  const move = moves[event.key];
+  if (!orbitEnabled || !Array.isArray(move)) return;
+  event.preventDefault();
+  moveOrbit(...move);
+});
+
 function renderStructure(state) {
+  orbitState = state;
   const svg = el("structure");
   svg.replaceChildren();
   // The drawing keeps its width and grows downward to the panel's height:
@@ -417,6 +650,17 @@ function renderStructure(state) {
 
   el("scaleNote").textContent =
     `${pxPerMm.toFixed(1)} px/mm — magnified, not 1:1`;
+
+  if (orbitEnabled) {
+    svg.setAttribute("viewBox", "0 0 420 330");
+    const positions = orbitPositions(baseValue, [stageFloor, value("FLOOR_2"), value("FLOOR_3")]);
+    const mode = status?.control_mode ?? "UNKNOWN";
+    const modeLabel = status?.source_mode === "simulated" ? "Mock stabilizer" : "Stabilizer (reported)";
+    const viewLabel = positions.limited ? "visual travel limited" : "measured X axis";
+    el("scaleNote").textContent = `${modeLabel} ${mode} · ${viewLabel}`;
+    renderOrbit(svg, buildTwinModel(positions, waitingToStart()));
+    return;
+  }
 
   svg.appendChild(node("line", { x1: CENTRE, y1: 22, x2: CENTRE, y2: tableY,
     stroke: palette.axis, "stroke-width": 1, "stroke-dasharray": "3 5",
@@ -1054,7 +1298,7 @@ function renderAbNumbers(fresh) {
   let big;
   if (roofNow.warming && waitingToStart()) big = `<div class="big na idle">ready</div>`;
   else if (roofNow.warming) big = `<div class="big na">collecting…</div>`;
-  else if (roofNow.pct === null) big = `<div class="big na">no roof data</div>`;
+  else if (roofNow.pct === null) big = `<div class="big na">insufficient roof data</div>`;
   else big = `<div class="big${roofNow.pct < 0 ? " worse" : ""}${fresh.dim === true ? " frozen" : ""}">${pctText(roofNow.pct)}</div>`;
 
   const predicted = abModel.predicted_reduction_pct;
@@ -1753,11 +1997,11 @@ function drawRecSection() {
   const reduction = (floor) => (floor && floor.change_pct !== null ? -floor.change_pct : null);
   const roof = data.floors.find((f) => f.channel === "FLOOR_3");
   const roofRed = reduction(roof);
-  const big = roofRed === null ? `<div class="big na">no roof data</div>`
+  const big = roofRed === null ? `<div class="big na">insufficient roof data</div>`
     : `<div class="big${roofRed < 0 ? " worse" : ""}">${pctText(roofRed)}</div>`;
   const label = roofRed !== null && roofRed < 0 ? "roof vibration<br>increase" : "roof vibration<br>reduction";
   el("recHeadline").innerHTML = `<div class="bigRow">${big}<div class="bigLabel">${label}</div></div>
-    <div class="what">roof motion, RMS over each whole run, ON vs OFF</div>
+    <div class="what">roof motion, RMS over the aligned window, ON vs OFF</div>
     <div class="run">base input RMS: OFF <b>${mmText(data.base.off.rms)}</b> · ON <b>${mmText(data.base.on.rms)}</b> mm</div>`;
 
   const rows = [...data.floors].reverse().map((floor) => {

@@ -109,20 +109,20 @@ html[data-theme="dark"] .pauseBand{color:#0e1218}
 .main{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
 
 /* ---------------------------------------------------------------- stage */
-/* Twin, live charts and numbers side by side: the twin keeps its own width
-   and the charts take whatever is left, so no strip of the panel sits empty.
-   A narrower main column puts the charts under the twin instead. */
+/* Bound all tracks so long help text and canvas sizes cannot crowd the charts. */
 .main{container-type:inline-size;container-name:main}
-.stage{display:grid;grid-template-columns:auto minmax(0,1fr) 215px;
+.stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) 215px;
   grid-template-areas:"twin charts read";gap:calc(var(--gap) + 4px);
   background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
   padding:1rem 1.1rem;box-shadow:var(--shadow);align-items:start}
 .stageView{grid-area:twin;min-width:0}
 .stage>.charts{grid-area:charts;gap:.7rem;min-width:0}
 .stage>.readout{grid-area:read}
+.stage > *, .stage .chartBlock, .stage canvas { min-width: 0; }
+.stage canvas { max-width: 100%; }
 .stage .chartBlock{background:none;border:0;padding:0;box-shadow:none;border-radius:0}
 @container main (max-width:1060px){
-  .stage{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"twin read" "charts charts"}
+  .stage{grid-template-columns:minmax(0,1fr) minmax(0,.65fr);grid-template-areas:"twin read" "charts charts"}
 }
 @container main (max-width:640px){
   .stage{grid-template-columns:minmax(0,1fr);grid-template-areas:"twin" "read" "charts"}
@@ -353,7 +353,7 @@ body.focus .rail,
 body.focus .drawer,
 body.focus footer{display:none}
 body.focus .shell{grid-template-columns:minmax(0,1fr)}
-@container main (min-width:1061px){body.focus .stage{grid-template-columns:auto minmax(0,1fr) 250px}}
+@container main (min-width:1061px){body.focus .stage{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) 250px}}
 body.focus svg#structure{height:44vh;min-height:280px}
 body.focus #dispChart{height:20vh;min-height:150px}
 body.focus #accelChart{height:20vh;min-height:150px}
@@ -426,3 +426,13 @@ body:not(.recLoaded) .recOnly{display:none}
 #abTrendLegend label{display:inline-flex;align-items:center;gap:.35rem;margin-right:1rem;cursor:pointer}
 #abTrendLegend label.off .nm{opacity:.45}
 #abTrendLegend .sw{flex:none}
+
+.twinControls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.twinControls button { width: auto; padding-inline: .85rem; }
+.stageView .twinWrap:has(#structure.orbit) { width: 100%; }
+.stageView svg#structure.orbit {
+  width: 100%; height: auto; min-height: 0; aspect-ratio: 420 / 330;
+  cursor: grab; touch-action: none;
+}
+#structure.orbit:active { cursor: grabbing; }
+#structure.orbit:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

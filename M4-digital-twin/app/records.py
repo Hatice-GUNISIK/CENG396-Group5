@@ -21,6 +21,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+from uuid import uuid4
+
+from .metrics import compute_metrics
 
 RUNS = ("off", "on")
 FLOORS = ("FLOOR_1", "FLOOR_2", "FLOOR_3")
@@ -156,7 +159,7 @@ class RecordStore:
         if target.exists():
             discarded = target.parent / "_discarded"
             discarded.mkdir(exist_ok=True)
-            target.rename(discarded / f"{run}-{time.strftime('%Y%m%d-%H%M%S')}")
+            target.rename(discarded / f"{run}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:8]}")
         return target
 
     def measurements_file(self, record_id: str, run: str) -> Path:
@@ -166,7 +169,7 @@ class RecordStore:
         return path
 
     # -- measured comparison ----------------------------------------------
-    def compare(self, record_id: str, amplitude_tolerance=0.25) -> dict:
+    def compare(self, record_id: str, amplitude_tolerance=0.25, *, max_gap_ms=250, min_coverage=0.60) -> dict:
         meta = self.read(record_id)
         runs = {}
         for run in RUNS:
@@ -203,12 +206,20 @@ class RecordStore:
                      for k, pts in data["disp"].items()}
                for run, data in (("off", off), ("on", on))}
 
+        def stats(run, channel):
+            return _stats(cut[run].get(channel), channel, length, max_gap_ms, min_coverage)
+
         for key in FLOORS:
-            a, b = _stats(cut["off"].get(key)), _stats(cut["on"].get(key))
+            a, b = stats("off", key), stats("on", key)
+            for run, values in (("off", a), ("on", b)):
+                if values["rms"] is None:
+                    result["warnings"].append(
+                        f"{key} {run.upper()}: insufficient measurement coverage "
+                        f"({values['coverage']:.0%})")
             pct = (100.0 * (b["rms"] - a["rms"]) / a["rms"]
                    if a["rms"] and b["rms"] is not None else None)
             result["floors"].append({"channel": key, "off": a, "on": b, "change_pct": pct})
-        base_off, base_on = _stats(cut["off"].get(BASE)), _stats(cut["on"].get(BASE))
+        base_off, base_on = stats("off", BASE), stats("on", BASE)
         result["base"] = {"off": base_off, "on": base_on}
 
         warnings = result["warnings"]
@@ -226,7 +237,7 @@ class RecordStore:
             if not info.get("complete", True):
                 warnings.append(f"{run.upper()} run was not saved completely")
         if base_off["rms"] is None or base_on["rms"] is None:
-            warnings.append("base input missing in at least one run")
+            warnings.append("base input missing or insufficient in at least one run")
         else:
             ref = max(base_off["rms"], base_on["rms"])
             if ref > 0 and abs(base_off["rms"] - base_on["rms"]) / ref > amplitude_tolerance:
@@ -320,14 +331,20 @@ def _window(points, start, end):
     return [(t - start, v) for t, v in points or [] if start <= t <= end]
 
 
-def _stats(points) -> dict:
-    values = [v for _, v in points or [] if v is not None]
-    if not values:
-        return {"rms": None, "peak": None, "n": 0}
+def _stats(points, channel, length, max_gap_ms, min_coverage) -> dict:
+    points = points or []
+    quality = compute_metrics(
+        ({"t_ms": t, "value": v, "valid": v is not None} for t, v in points),
+        channel, "mm", max_gap_ms, min_coverage, interval_ms=(0, length),
+    )
+    values = [v for _, v in points if v is not None]
+    coverage = quality.coverage or 0.0
+    if not quality.rms_available:
+        return {"rms": None, "peak": None, "n": len(values), "coverage": coverage}
     mean = sum(values) / len(values)
     centred = [v - mean for v in values]
     rms = math.sqrt(sum(v * v for v in centred) / len(centred))
-    return {"rms": rms, "peak": max(abs(v) for v in centred), "n": len(values)}
+    return {"rms": rms, "peak": max(abs(v) for v in centred), "n": len(values), "coverage": coverage}
 
 
 def _thin(disp: dict, keys) -> dict:
