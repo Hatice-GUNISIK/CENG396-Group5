@@ -148,13 +148,13 @@ The final demonstration compares two states of the same structure under measured
 
 ```
 strata/
-├── docs/            Module documentation, diagrams, test records, user manual
-├── shared/          Shared data contract (single source of truth)
-├── m1-control/      Module 1 · firmware, calibration, safety tests
-├── m2-imu/          Module 2 · IMU acquisition, calibration, filtering
-├── m3-vision/       Module 3 · marker tracking, camera calibration
-├── m4-dashboard/    Module 4 · digital twin dashboard, analytics
-└── simulation/      Live simulation of the setup
+├── docs/                Module documentation, diagrams, test records, user manual
+├── shared/              Shared data contract (single source of truth)
+├── M1-hardware/         Module 1 · firmware, calibration, safety tests
+├── M2-sensing/          Module 2 · IMU acquisition, calibration, filtering
+├── M3-computer-vision/  Module 3 · marker tracking, acceleration calculation, test results
+├── M4-digital-twin/     Module 4 · digital twin dashboard, analytics
+└── simulation/          Live simulation of the setup
 ```
 
 Changes to `shared/` go through a pull request reviewed by every module.
