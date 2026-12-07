@@ -65,5 +65,6 @@ Only the slowing down near the stops is measured; the fast swings themselves are
 
 - Tape a phone running an accelerometer app (e.g. phyphox) to the moving part and film it at the same time,
   to compare the two accelerations.
-- Compare with Module 2's IMUs on BASE, FLOOR_1 and FLOOR_3 (same field `ax_m_s2`, same unit).
+- Compare with Module 2's IMUs (same field `ax_m_s2`, same unit). Pairs: BASE with BASE, the FLOOR_1 marker
+  with STAGE (floor 1 is fixed to the stage), FLOOR_2 with FLOOR_2, FLOOR_3 with FLOOR_3.
 - Repeat the fast test at 60 fps with more light.

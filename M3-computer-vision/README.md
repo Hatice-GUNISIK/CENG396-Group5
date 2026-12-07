@@ -31,7 +31,8 @@ acceleration for 13 frames around it. Fast swings are where blur happens, so the
 missing. Use 60 fps if the phone offers it, plenty of light, and a short exposure.
 
 Acceleration from a camera is not the same as an accelerometer reading. Compare it with Module 2's IMUs
-(same field name `ax_m_s2`, same unit), or tape a phone running an accelerometer app (e.g. phyphox) to
+(same field name `ax_m_s2`, same unit; marker BASE with IMU BASE, FLOOR_1 with STAGE, FLOOR_2 with FLOOR_2,
+FLOOR_3 with FLOOR_3), or tape a phone running an accelerometer app (e.g. phyphox) to
 the moving part as a reference.
 
 ## Setup (macOS / Linux, Python 3.9 or newer)

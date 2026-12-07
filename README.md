@@ -57,7 +57,7 @@ flowchart TB
 
     M1 -- "actuator status, stage displacement,<br/>limit/fault flags" --> DC
     M2 -- "timestamped calibrated acceleration,<br/>health flags" --> DC
-    M3 -- "base & floor X (mm), confidence,<br/>marker-loss events" --> DC
+    M3 -- "base & floor X acceleration (m/s²) + X (mm),<br/>confidence, marker-loss events" --> DC
 
     DC[["Shared data contract"]]
     MOCK["Mock / replayed data<br/>and synthetic waveforms"] -. development .-> M4
@@ -73,7 +73,7 @@ Modules 1–3 sense or act on the physical system independently. Module 1 closes
 |---|---|---|---|
 | **1 · Physical Stabilization & Control** | at least 4 | Rails, manual base, upper stage, motor, local position feedback, safe PID | Bench-tested and safely moving active stage |
 | **2 · Inertial Sensing & Data** | at least 2 | IMU mounting, sampling, calibration, timestamps, filtering | Reliable timestamped IMU data stream |
-| **3 · Computer Vision & Tracking** | at least 2 | Fixed camera, visual markers, calibration, displacement tracking | Live marker displacement in millimeters |
+| **3 · Computer Vision & Tracking** | at least 2 | Fixed camera, visual markers, calibration, marker tracking, acceleration calculation | Marker acceleration in m/s² (and displacement in mm) |
 | **4 · Digital Twin & Analytics** | at least 2 | Structure visualization, live graphs, comparison metrics, trial logging | Dashboard tested with mock or real streams |
 
 <details>
@@ -99,11 +99,11 @@ Provides calibrated motion measurements from the base and the structure, indepen
 <details>
 <summary><b>Module 3 — Computer Vision & Motion Tracking</b></summary>
 
-Uses an externally fixed camera and visual markers to measure the horizontal displacement of the lower base and of each building floor.
+Uses an externally fixed camera and visual markers to track the horizontal motion of the lower base and of each building floor, and calculates their horizontal acceleration from it.
 
 - **Input:** camera frames, reference markers, calibration scale and timestamp information.
-- **Output:** base and floor X displacements in mm with timestamps, tracking confidence and marker-loss events.
-- **Independent test:** move a marked board through known distances (for example 10 and 20 mm), compare the tracked displacement against a ruler, and test blur and occlusion cases with recorded videos.
+- **Output:** base and floor X acceleration in m/s² (main output), with X velocity and X displacement in mm, timestamps, tracking confidence and marker-loss events.
+- **Independent test:** move a marked board through known distances (for example 10 and 20 mm), compare the tracked displacement against a ruler, check the calculated acceleration (near zero at rest, a pulse at each start and stop), and test blur and occlusion cases with recorded videos.
 </details>
 
 <details>
