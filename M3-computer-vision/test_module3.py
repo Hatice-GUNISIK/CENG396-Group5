@@ -440,6 +440,7 @@ class EndToEnd(unittest.TestCase):
         self.assertGreater(checked, 300)
         self.assertLess(worst_a, 0.1, "true peak is 0.5 m/s2 for BASE")
         self.assertEqual(summary["warnings"], [])
+        self.assertNotIn("publish", summary, "only a run with --publish reports the TCP counters")
         for n in syn.AMP:
             d = summary["targets"][n]["dominant_frequency"]
             self.assertEqual(d["reason"], "ok", n)
@@ -890,6 +891,84 @@ class Publisher(unittest.TestCase):
         with self.assertRaises(core.SetupError) as e:
             publish.RecordServer("127.0.0.1", s.port).start()
         self.assertIn(str(s.port), str(e.exception))
+
+
+class PublishCommands(unittest.TestCase):
+    """track.py and mock_records.py with --publish: the TCP stream equals the local log."""
+
+    def in_temp_dir(self):
+        old = os.getcwd()
+        d = tempfile.TemporaryDirectory()
+        os.chdir(d.name)
+        self.addCleanup(d.cleanup)
+        self.addCleanup(os.chdir, old)
+
+    def test_track_publishes_every_record(self):
+        self.in_temp_dir()
+        quiet(syn.main)
+        port = free_port()
+        reader = Reader(port)
+        reader.start()
+        self.assertEqual(quiet(track.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                                            "--no-window", "--trial-id", "t",
+                                            "--publish", f"127.0.0.1:{port}", "--wait-for-client"]), 0)
+        reader.join(10)
+        lines = Path("trials/t/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+        summary = json.loads(Path("trials/t/summary.json").read_text(encoding="utf-8"))
+        self.assertIsNone(reader.error)
+        self.assertGreater(len(lines), 100)
+        self.assertEqual(reader.lines, lines, "same records, same order, same text as the local log")
+        p = summary["publish"]
+        self.assertEqual((p["published"], p["sent"], p["dropped"], p["connections"], p["endpoint"]),
+                         (len(lines), len(lines), 0, 1, f"tcp://127.0.0.1:{port}"))
+
+    def test_track_keeps_the_full_local_log_when_a_client_is_stuck(self):
+        self.in_temp_dir()
+        quiet(syn.main)
+        port = free_port()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        reader = Reader(port)
+        reader.start()
+        with mock.patch.object(publish._Client, "_write", lambda self, data: gate.wait()), \
+                mock.patch.object(publish, "QUEUE_RECORDS", 5), mock.patch.object(publish, "CLOSE_FLUSH_S", 0.2):
+            self.assertEqual(quiet(track.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                                                "--no-window", "--trial-id", "t",
+                                                "--publish", f"127.0.0.1:{port}", "--wait-for-client"]), 0)
+        lines = Path("trials/t/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+        summary = json.loads(Path("trials/t/summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(lines), summary["frames_measured"])
+        self.assertEqual(summary["publish"]["published"], len(lines))
+        self.assertGreater(summary["publish"]["dropped"], len(lines) - 10)
+        self.assertEqual([json.loads(x)["frame_id"] for x in lines], list(range(len(lines))))
+
+    def test_mock_streams_in_real_time(self):
+        self.in_temp_dir()
+        port = free_port()
+        reader = Reader(port)
+        reader.start()
+        start = time.monotonic()
+        self.assertEqual(quiet(mock_records.main, ["--trial-id", "m", "--duration", "0.5",
+                                                   "--publish", f"127.0.0.1:{port}", "--wait-for-client"]), 0)
+        elapsed = time.monotonic() - start
+        reader.join(10)
+        lines = Path("trials/m/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+        summary = json.loads(Path("trials/m/summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(lines), 15)
+        self.assertEqual(reader.lines, lines)
+        self.assertGreaterEqual(elapsed, 14 / 30 - 0.01, "the last record is due 0.467 s after the first")
+        self.assertEqual(summary["stop_reason"], "end")
+        self.assertEqual((summary["records"], summary["publish"]["sent"], summary["publish"]["dropped"]),
+                         (15, 15, 0))
+
+    def test_mock_bad_endpoint_or_busy_port_leaves_nothing_behind(self):
+        self.in_temp_dir()
+        self.assertEqual(quiet(mock_records.main, ["--publish", "5003"]), 2, "argparse error")
+        self.assertEqual(quiet(mock_records.main, ["--wait-for-client"]), 1, "needs --publish")
+        busy = publish.RecordServer("127.0.0.1", 0).start()
+        self.addCleanup(busy.close)
+        self.assertEqual(quiet(mock_records.main, ["--trial-id", "m", "--publish", f"127.0.0.1:{busy.port}"]), 1)
+        self.assertFalse(Path("trials").exists())
 
 
 def quiet(fn, *a):

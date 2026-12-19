@@ -3,6 +3,8 @@
 Acceleration is calculated from the tracked displacement, so each record is written about
 accel_half_window_s (0.11 s) after its frame.
 
+With --publish HOST:PORT every record is also sent to Module 4 over TCP (NDJSON, see publish.py).
+
 Keys in the window:  SPACE pause   Z take zero (model must be still)   Q quit
 """
 import argparse
@@ -19,6 +21,7 @@ import cv2
 import numpy as np
 
 import core
+import publish
 from core import SetupError
 
 GREEN, RED, WHITE, AMBER = (80, 220, 80), (60, 60, 255), (255, 255, 255), (0, 190, 255)
@@ -127,7 +130,8 @@ def names_first(cfg):
 
 
 class TrialLog:  # F16, F17, F20
-    def __init__(self, root, trial_id, cfg, meta, fps):
+    def __init__(self, root, trial_id, cfg, meta, fps, publisher=None):
+        self.publisher = publisher
         self.dir = Path(root) / trial_id
         try:
             self.dir.mkdir(parents=True)
@@ -164,7 +168,10 @@ class TrialLog:  # F16, F17, F20
                                 source_t_ms=source_t, t0_ms=self.t0, timing_basis=timing,
                                 markers=results, events=events, status=status)
         results = rec["markers"]
-        self.jsonl.write(json.dumps(rec, allow_nan=False) + "\n")
+        line = json.dumps(rec, allow_nan=False)
+        self.jsonl.write(line + "\n")
+        if self.publisher:                 # never waits: the local log above is always complete
+            self.publisher.publish_line(line)
         row = [frame_id, video_frame, f"{t:.3f}", f"{source_t:.3f}", status]
         self.t_ms.append(t)
         for m in results:
@@ -198,7 +205,7 @@ class TrialLog:  # F16, F17, F20
             f.flush()
         self.count += 1
 
-    def close(self, reason):
+    def close(self, reason, publish_stats=None):
         for f in (self.jsonl, self.events, self.csv_file):
             f.close()
         warnings = []
@@ -210,6 +217,8 @@ class TrialLog:  # F16, F17, F20
                 warnings.append(w)
         summary = {"stop_reason": reason, "frames_measured": self.count, "targets": self.stats,
                    "warnings": warnings}
+        if publish_stats is not None:
+            summary["publish"] = publish_stats
         self.write_json("summary.json", summary)
         return summary
 
@@ -250,6 +259,7 @@ def run(args):  # F21
     losses, notice, reason, paused = core.LossTracker(cfg), "", "end_of_video", False
     accel, pending = core.AccelStream(cfg, cfg["targets"]), collections.deque()
     win = "Strata Module 3"
+    server = start_publisher(args)
 
     def save_frame(view):
         nonlocal writer
@@ -308,7 +318,8 @@ def run(args):  # F21
                             "lens_correction": "none", "validated": False,
                             "note": "Demonstration output. Accuracy has not been validated.",
                             "versions": {"python": platform.python_version(),
-                                         "opencv": cv2.__version__, "numpy": np.__version__}}, fps)
+                                         "opencv": cv2.__version__, "numpy": np.__version__}}, fps,
+                            server)
                         state = "measuring"
                         print(f"Zero taken. Scale {zero['mm_per_px']:.4f} mm/pixel.")
                         for w in warns:
@@ -347,7 +358,8 @@ def run(args):  # F21
     finally:
         if log and not reason.startswith("error"):
             release(accel.finish())    # the last frames: their window runs past the end
-        summary = log.close(reason) if log else None
+        sent = server.close() if server else None
+        summary = log.close(reason, sent) if log else None
         if writer:
             writer.release()
         if not args.no_window:
@@ -368,6 +380,39 @@ def run(args):  # F21
         print(f"  {n}: {s['valid']} valid, {s['invalid']} invalid, {span}{main}")
     for w in summary["warnings"]:
         print("WARNING:", w)
+    if sent:
+        print_publish_stats(sent)
+
+
+def start_publisher(args):
+    """The TCP server, if --publish was given; with --wait-for-client, returns once a client is in."""
+    if not args.publish:
+        if args.wait_for_client:
+            raise SetupError("--wait-for-client needs --publish HOST:PORT.")
+        return None
+    server = publish.RecordServer(*args.publish).start()
+    print(f"Publishing records on {server.endpoint}")
+    if args.wait_for_client:
+        print("Waiting for a client to connect (Ctrl+C to stop) ...")
+        try:
+            server.wait_for_clients(1)
+        except BaseException:
+            server.close()
+            raise
+        print("Client connected.")
+    return server
+
+
+def print_publish_stats(s):
+    print(f"TCP {s['endpoint']}: {s['published']} published, {s['sent']} sent (all clients), "
+          f"{s['dropped']} dropped, {s['unsent_at_close']} unsent at close, {s['connections']} connection(s)")
+
+
+def endpoint_arg(text):
+    try:
+        return publish.parse_endpoint(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
 
 
 def nominal_fps(path):
@@ -393,6 +438,10 @@ def main(argv=None):
     p.add_argument("--trial-id")
     p.add_argument("--save-video", action="store_true", help="also save the annotated video")
     p.add_argument("--no-window", action="store_true")
+    p.add_argument("--publish", type=endpoint_arg, metavar="HOST:PORT",
+                   help="also send every record to Module 4 over TCP, e.g. 127.0.0.1:5003")
+    p.add_argument("--wait-for-client", action="store_true",
+                   help="with --publish: start measuring only once a client (Module 4) has connected")
     try:
         run(p.parse_args(argv))
     except SetupError as e:
