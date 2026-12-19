@@ -4,8 +4,11 @@ import csv
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +19,7 @@ import numpy as np
 import batch
 import core
 import mock_records
+import publish
 import synthetic as syn
 import track
 
@@ -436,6 +440,7 @@ class EndToEnd(unittest.TestCase):
         self.assertGreater(checked, 300)
         self.assertLess(worst_a, 0.1, "true peak is 0.5 m/s2 for BASE")
         self.assertEqual(summary["warnings"], [])
+        self.assertNotIn("publish", summary, "only a run with --publish reports the TCP counters")
         for n in syn.AMP:
             d = summary["targets"][n]["dominant_frequency"]
             self.assertEqual(d["reason"], "ok", n)
@@ -694,6 +699,276 @@ class ModuleFourContract(unittest.TestCase):
                 os.chdir(old)
         self.assertIn("reference_lost", {r["status"] for r in recs})
         self.check(recs)
+
+    def test_live_tcp_stream(self):
+        """Module 4's own live mode (its TCP client and LiveAdapter) reads the published stream."""
+        from app.adapters.live import LiveAdapter, ProducerSpec
+        from app.clockmap import ClockRegistry
+        cfg = core.load_config(HERE / "config.json")
+        recs = list(core.make_mock_records(cfg, "mock", 3, 30, {n: 10.0 for n in cfg["targets"]}, 2,
+                                           [("FLOOR_1", 0.5, 1), ("REF_LEFT", 2, 2.3)]))
+        server = publish.RecordServer("127.0.0.1", 0).start()
+        self.addCleanup(server.close)
+        live = LiveAdapter(ClockRegistry(), [ProducerSpec("m3", "127.0.0.1", server.port)])
+        self.addCleanup(live.stop)
+        got = []
+
+        def consume():
+            for raw in live.records():
+                got.append(raw)
+                if len(got) == len(recs):
+                    return
+
+        reader = threading.Thread(target=consume, daemon=True)
+        reader.start()
+        self.assertTrue(server.wait_for_clients(1, timeout=10), "Module 4 did not connect")
+        for r in recs:
+            server.publish(r)
+        reader.join(15)
+        self.assertEqual(len(got), len(recs))
+        for r, raw in zip(recs, got):
+            self.assertEqual(raw.rejected, [], (r["frame_id"], raw.rejected))
+            self.assertEqual(raw.raw["frame_id"], r["frame_id"])
+            self.assertEqual(len(raw.samples), len(r["markers"]))
+        state = live.producer_states()[0]
+        self.assertEqual((state["key"], state["contract"], state["state"], state["lines"]),
+                         ("m3", "ready", "connected", len(recs)))
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Reader(threading.Thread):
+    """The simplest NDJSON client: connects (retrying while the server starts), reads lines until
+    the server closes the stream or `limit` lines have arrived, then hangs up."""
+
+    def __init__(self, port, limit=None):
+        super().__init__(daemon=True)
+        self.port, self.limit, self.lines, self.error = port, limit, [], None
+
+    def run(self):
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+                break
+            except OSError as e:
+                if time.monotonic() > deadline:
+                    self.error = e
+                    return
+                time.sleep(0.02)
+        buf = b""
+        with sock:
+            while self.limit is None or len(self.lines) < self.limit:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                *done, buf = buf.split(b"\n")
+                self.lines += [s.decode("utf-8") for s in done]
+        if buf:
+            self.error = f"stream ended inside a line: {buf[:80]!r}"
+
+
+def wait_until(test, condition, what, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            test.fail(f"timed out waiting for {what}")
+        time.sleep(0.01)
+
+
+class Publisher(unittest.TestCase):
+    """RecordServer: newline-delimited JSON over TCP, one bounded queue per client."""
+
+    def server(self, **kw):
+        s = publish.RecordServer("127.0.0.1", 0, **kw).start()
+        self.addCleanup(s.close)
+        return s
+
+    def records(self, n, start=0):
+        return [{"type": "measurement", "frame_id": i, "x_mm": i * 0.5, "pad": "x" * 1200}
+                for i in range(start, start + n)]
+
+    def test_endpoint(self):
+        self.assertEqual(publish.parse_endpoint("127.0.0.1:5003"), ("127.0.0.1", 5003))
+        self.assertEqual(publish.parse_endpoint("localhost:0"), ("localhost", 0))
+        for bad in ["5003", "127.0.0.1", "127.0.0.1:", ":5003", "host:abc", "host:70000", "host:-1"]:
+            with self.subTest(bad), self.assertRaises(ValueError):
+                publish.parse_endpoint(bad)
+
+    def test_client_gets_every_line_in_order(self):
+        s = self.server()
+        reader = Reader(s.port)
+        reader.start()
+        self.assertTrue(s.wait_for_clients(1, timeout=10))
+        recs = self.records(500)
+        for r in recs:
+            s.publish(r)
+        stats = s.close()
+        reader.join(10)
+        self.assertIsNone(reader.error)
+        self.assertEqual([json.loads(x) for x in reader.lines], recs)
+        self.assertEqual({k: stats[k] for k in ("published", "sent", "dropped", "unsent_at_close",
+                                                "connections", "clients")},
+                         {"published": 500, "sent": 500, "dropped": 0, "unsent_at_close": 0,
+                          "connections": 1, "clients": 1})
+        self.assertEqual(stats["endpoint"], f"tcp://127.0.0.1:{s.port}")
+
+    def test_several_clients_each_get_everything(self):
+        s = self.server()
+        readers = [Reader(s.port) for _ in range(3)]
+        for r in readers:
+            r.start()
+        self.assertTrue(s.wait_for_clients(3, timeout=10))
+        recs = self.records(200)
+        for r in recs:
+            s.publish(r)
+        stats = s.close()
+        for r in readers:
+            r.join(10)
+            self.assertEqual([json.loads(x) for x in r.lines], recs)
+        self.assertEqual((stats["sent"], stats["connections"]), (600, 3), "sent counts every client")
+
+    def test_no_client_does_not_slow_publishing(self):
+        s = self.server()
+        line = json.dumps(self.records(1)[0])
+        start = time.perf_counter()
+        for _ in range(20000):
+            s.publish_line(line)
+        self.assertLess(time.perf_counter() - start, 2.0, "publishing must not wait for anyone")
+        stats = s.stats()
+        self.assertEqual((stats["published"], stats["sent"], stats["dropped"], stats["clients"]),
+                         (20000, 0, 0, 0))
+
+    def test_client_can_leave_and_come_back(self):
+        s = self.server()
+        first = Reader(s.port, limit=100)
+        first.start()
+        self.assertTrue(s.wait_for_clients(1, timeout=10))
+        for r in self.records(100):
+            s.publish(r)
+        first.join(10)
+        self.assertEqual(len(first.lines), 100)
+        for r in self.records(50, start=100):   # nobody listening: goes nowhere, raises nothing
+            s.publish(r)
+        wait_until(self, lambda: s.stats()["clients"] == 0, "the server to notice the client left")
+        second = Reader(s.port)
+        second.start()
+        self.assertTrue(s.wait_for_clients(1, timeout=10))
+        later = self.records(100, start=150)
+        for r in later:
+            s.publish(r)
+        stats = s.close()
+        second.join(10)
+        self.assertEqual([json.loads(x) for x in second.lines], later, "the stream goes on for a new client")
+        self.assertEqual((stats["published"], stats["connections"]), (250, 2))
+
+    def test_stuck_client_overflows_its_queue_but_publishing_never_waits(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        with mock.patch.object(publish._Client, "_write", lambda self, data: gate.wait()):
+            s = self.server(queue_size=10)
+            reader = Reader(s.port)
+            reader.start()
+            self.assertTrue(s.wait_for_clients(1, timeout=10))
+            line = json.dumps(self.records(1)[0])
+            start = time.perf_counter()
+            for _ in range(1000):
+                s.publish_line(line)
+            self.assertLess(time.perf_counter() - start, 1.0)
+            gate.set()            # the client reads again: what is still queued goes out
+            stats = s.close()
+        self.assertGreaterEqual(stats["dropped"], 1000 - 10 - 1, "oldest lines dropped, one may be in flight")
+        self.assertEqual(stats["sent"] + stats["dropped"] + stats["unsent_at_close"], 1000)
+        self.assertEqual(stats["queue_size"], 10)
+
+    def test_port_already_in_use(self):
+        s = self.server()
+        with self.assertRaises(core.SetupError) as e:
+            publish.RecordServer("127.0.0.1", s.port).start()
+        self.assertIn(str(s.port), str(e.exception))
+
+
+class PublishCommands(unittest.TestCase):
+    """track.py and mock_records.py with --publish: the TCP stream equals the local log."""
+
+    def in_temp_dir(self):
+        old = os.getcwd()
+        d = tempfile.TemporaryDirectory()
+        os.chdir(d.name)
+        self.addCleanup(d.cleanup)
+        self.addCleanup(os.chdir, old)
+
+    def test_track_publishes_every_record(self):
+        self.in_temp_dir()
+        quiet(syn.main)
+        port = free_port()
+        reader = Reader(port)
+        reader.start()
+        self.assertEqual(quiet(track.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                                            "--no-window", "--trial-id", "t",
+                                            "--publish", f"127.0.0.1:{port}", "--wait-for-client"]), 0)
+        reader.join(10)
+        lines = Path("trials/t/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+        summary = json.loads(Path("trials/t/summary.json").read_text(encoding="utf-8"))
+        self.assertIsNone(reader.error)
+        self.assertGreater(len(lines), 100)
+        self.assertEqual(reader.lines, lines, "same records, same order, same text as the local log")
+        p = summary["publish"]
+        self.assertEqual((p["published"], p["sent"], p["dropped"], p["connections"], p["endpoint"]),
+                         (len(lines), len(lines), 0, 1, f"tcp://127.0.0.1:{port}"))
+
+    def test_track_keeps_the_full_local_log_when_a_client_is_stuck(self):
+        self.in_temp_dir()
+        quiet(syn.main)
+        port = free_port()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        reader = Reader(port)
+        reader.start()
+        with mock.patch.object(publish._Client, "_write", lambda self, data: gate.wait()), \
+                mock.patch.object(publish, "QUEUE_RECORDS", 5), mock.patch.object(publish, "CLOSE_FLUSH_S", 0.2):
+            self.assertEqual(quiet(track.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                                                "--no-window", "--trial-id", "t",
+                                                "--publish", f"127.0.0.1:{port}", "--wait-for-client"]), 0)
+        lines = Path("trials/t/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+        summary = json.loads(Path("trials/t/summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(lines), summary["frames_measured"])
+        self.assertEqual(summary["publish"]["published"], len(lines))
+        self.assertGreater(summary["publish"]["dropped"], len(lines) - 10)
+        self.assertEqual([json.loads(x)["frame_id"] for x in lines], list(range(len(lines))))
+
+    def test_mock_streams_in_real_time(self):
+        self.in_temp_dir()
+        port = free_port()
+        reader = Reader(port)
+        reader.start()
+        start = time.monotonic()
+        self.assertEqual(quiet(mock_records.main, ["--trial-id", "m", "--duration", "0.5",
+                                                   "--publish", f"127.0.0.1:{port}", "--wait-for-client"]), 0)
+        elapsed = time.monotonic() - start
+        reader.join(10)
+        lines = Path("trials/m/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+        summary = json.loads(Path("trials/m/summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(lines), 15)
+        self.assertEqual(reader.lines, lines)
+        self.assertGreaterEqual(elapsed, 14 / 30 - 0.01, "the last record is due 0.467 s after the first")
+        self.assertEqual(summary["stop_reason"], "end")
+        self.assertEqual((summary["records"], summary["publish"]["sent"], summary["publish"]["dropped"]),
+                         (15, 15, 0))
+
+    def test_mock_bad_endpoint_or_busy_port_leaves_nothing_behind(self):
+        self.in_temp_dir()
+        self.assertEqual(quiet(mock_records.main, ["--publish", "5003"]), 2, "argparse error")
+        self.assertEqual(quiet(mock_records.main, ["--wait-for-client"]), 1, "needs --publish")
+        busy = publish.RecordServer("127.0.0.1", 0).start()
+        self.addCleanup(busy.close)
+        self.assertEqual(quiet(mock_records.main, ["--trial-id", "m", "--publish", f"127.0.0.1:{busy.port}"]), 1)
+        self.assertFalse(Path("trials").exists())
 
 
 def quiet(fn, *a):

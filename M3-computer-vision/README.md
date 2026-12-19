@@ -96,6 +96,37 @@ end (`edge`), and one `marker_lost` / `marker_recovered` event is reported. Both
 build each record with the same function (`core.build_record`, F14), which refuses a record whose
 values and `valid` flags, reasons, order or status disagree.
 
+## Send records to Module 4 over TCP (F19)
+
+    python track.py my_video.mov --ref-mm D --zero-at 1 --publish 127.0.0.1:5003
+    python mock_records.py --duration 300 --publish 127.0.0.1:5003 --wait-for-client
+
+With `--publish HOST:PORT` Module 3 runs a TCP server and Module 4 connects to it as a client (its live
+mode expects Module 3 on `127.0.0.1:5003`). Every record is sent as one line of UTF-8 JSON (NDJSON),
+exactly the text written to `measurements.jsonl`, in the same order. `mock_records.py` sends one record
+every 1/fps s, as a camera would; `track.py` sends each record as soon as its acceleration is known.
+`--wait-for-client` holds the start until a client has connected (Ctrl+C stops the wait).
+
+Publishing never slows or stops the measurement: each client has its own queue of 1000 records, and a
+client that cannot keep up loses its oldest queued records (counted as `dropped`) while the others are
+not affected. With no client connected nothing is sent. Clients may connect, leave and come back at any
+time; a new client gets the records from then on. The local files are written in every case. The
+counters go to `summary.json` under `publish`: `published`, `sent` (summed over clients), `dropped`,
+`unsent_at_close`, `clients` (connected at the end), `connections`, `queue_size`, `endpoint`.
+Use port 0 to let the system choose a free port (it is printed).
+
+To watch a mock stream on the Module 4 dashboard on the same computer (no camera needed), start Module 4
+first, then the mock:
+
+    cd M4-digital-twin                   # from the repository root
+    python -m app --live                 # dashboard on http://127.0.0.1:8765
+
+    cd M3-computer-vision                # second terminal, from the repository root
+    python mock_records.py --duration 300 --lose FLOOR_3:20:22 --publish 127.0.0.1:5003 --wait-for-client
+
+Module 4 shows the stream as unsynchronized (no clock map is agreed yet for live Module 3 data) and plots
+it on Module 3's own time axis.
+
 ## Plot a run
 
     python plot.py trials/<trial_id>
@@ -144,7 +175,7 @@ marker plane); `--mm-per-px 0.5`. Other options: `python track.py --help`.
 | `measurements.jsonl` | same data in the documented schema; each marker has `ax_m_s2`, `vx_mm_s`, `accel_valid`, `accel_reason` next to `x_mm`; invalid is `null` |
 | `events.jsonl` | `marker_lost` after 3 bad frames in a row, `marker_recovered` on return |
 | `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions |
-| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings` |
+| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings`; with `--publish`, the TCP counters under `publish` |
 | `annotated.mp4` | only with `--save-video`; shows each target's acceleration and position |
 | `plot.png`, `plot_displacement.png` | after `python plot.py trials/<trial_id>` |
 
@@ -166,4 +197,4 @@ Sharpness limits (10 / 50) were set from the first phone pilot video and are sti
 
 ## Not in this version
 
-Live camera, lens-distortion correction (F02/F03), raw-video sidecar (F18) and TCP to Module 4 (F19).
+Live camera, lens-distortion correction (F02/F03) and raw-video sidecar (F18).
