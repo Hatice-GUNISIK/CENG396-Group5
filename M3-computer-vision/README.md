@@ -9,10 +9,13 @@ step the acceleration is calculated from.
 
 1. Each frame gives the target's signed X position in mm (along the line from reference 0 to 1).
 2. For every frame, a 4th-order polynomial is fitted (least squares, real frame times) to that target's
-   positions in the frames within ±0.11 s (7 frames at 30 fps, 13 at 60 fps).
+   positions in the frames on each side that fit in ±0.11 s at the nominal frame rate (3 on each side,
+   7 in all, at 30 fps; 13 at 60 fps). The window is counted in frames, not in time, so a frame
+   stamped a few milliseconds late cannot drop out of it.
 3. The polynomial's second derivative at the frame is the acceleration; its first derivative is the velocity.
-4. If any frame in that window has no valid position, or the window runs past the start or end of the
-   video, the acceleration is `null` with a reason (`gap_in_window`, `edge`), never 0 or a guess.
+4. If any frame in that window has no valid position or is missing (a dropped frame), or the recording
+   does not cover ±0.11 s around the frame, the acceleration is `null` with a reason (`gap_in_window`,
+   `edge`), never 0 or a guess.
 
 Settings in `config.json`: `accel_half_window_s` (0.11) and `accel_poly_order` (4). Fraction of a
 sinusoidal acceleration's true amplitude that is reported:
@@ -27,18 +30,17 @@ the acceleration up to 5 Hz. The price is noise: at 30 fps a still position nois
 0.008 m/s² of acceleration noise, about 5.6 times more than the earlier ±0.2 s window (which kept only
 79 % at 3 Hz and 22 % at 5 Hz). A wider window gives less noise but cuts off lower frequencies.
 
-Why 0.11 s and not 0.1 s: 0.1 s is a whole number of frames at both 30 and 60 fps, so the window edge
-would sit exactly on a frame and a few milliseconds of timestamp jitter would drop it; at 30 fps the fit
-would then have too few points and give no acceleration. At 0.11 s the edge is at least 6.7 ms from a
-frame at both rates. `metadata.json` warns if a setting puts the edge within 3 ms of a frame or leaves
-fewer frames than the fit needs (`accel_poly_order` + 3).
+`metadata.json` warns if a setting leaves fewer frames in the window than the fit needs
+(`accel_poly_order` + 3). In a recorded video a frame is counted as missing when the file's time jumps by
+about two frame periods; in a live trial, when a frame number never arrives.
 
 Each run's `metadata.json` lists this table and the acceleration noise expected from the still-period
 position noise. `summary.json` gives each target's main motion frequency (FFT of its longest unbroken
 stretch of valid positions) and the fraction kept there; if that is below 0.9 it warns that the
 acceleration is shown too low.
 
-Records are written 0.11 s after their frame, because the window needs the frames after it.
+Records are written with the first frame more than 0.11 s after their own (133 ms later at 30 fps, 117 ms
+at 60 fps), because the window needs the frames after it.
 
 What limits it on real video: one invalid frame (motion blur, a hand over a marker) removes the
 acceleration for 7 frames around it. Fast swings are where blur happens, so their acceleration is often
@@ -142,9 +144,10 @@ it on Module 3's own time axis.
 exactly like a camera: frames are stamped when they are delivered, a capture thread feeds the
 measurement, and the same raw recording is kept. It tries the whole live path (including Module 4 over
 TCP) without a camera. On `Bilinen_Hareket_Module3.MOV` it gives the same `x_mm` for every frame as the
-recorded-video path; the acceleration differs slightly where a frame was delivered late (on the
-development PC frames came 0.4 ms late at the median and 1.7 ms at the 99th percentile, with one 33 ms
-stall, which changed the acceleration around it by up to 0.18 m/s²).
+recorded-video path, the same acceleration validity for every value, and accelerations within
+0.0001 m/s² of it (frame times as described below). The tests also play the synthetic video with frames
+stamped 0–30 ms late, one of them a further 33 ms, and one frame left out: the acceleration stays within
+0.02 m/s² of the recorded-video path, and around the missing frame it is `null` (`gap_in_window`).
 
 The camera backend follows the system (macOS: AVFoundation, which also shows an iPhone through Continuity
 Camera; Windows: DirectShow); change it with `--backend`. `--width`, `--height` and `--fps` ask the camera
@@ -152,11 +155,29 @@ for a format; `metadata.json` records what was asked and what the camera really 
 frames themselves), and a difference is printed as a warning. If the camera does not open, the message says
 where to allow camera access (macOS: System Settings > Privacy & Security > Camera, for Terminal or VS Code).
 
-Timing of a live trial: `timing_basis` is `host_clock`; `source_t_ms` (and `t_ms`) are milliseconds since
-the first frame on the computer's monotonic clock. The wall-clock time of every frame is kept in
-`raw_timestamps.csv` (`capture_unix_ms`), and `metadata.json` > `source` > `origin_unix_ms` is the
-wall-clock time of the first frame, for matching with other modules on the same computer. The measurement
-record itself is unchanged (no new field).
+Timing of a live trial. Each frame is stamped on the computer's monotonic clock when it arrives, but the
+operating system hands frames over late by a varying amount (on the development PC well under 1 ms; on a
+shared macOS test machine a median of about 23 ms and up to about 80 ms). Acceleration is a second
+derivative and very sensitive to that: with the raw stamps such delays put errors of whole m/s² into it.
+So the measurement times each frame by its frame number at the camera's steady rate instead: the frame
+period is the slope of the line under the stamps of the last 6 s (a late stamp does not pull it), and the
+times follow that line slowly (time constant 60 s), so they stay on the computer's clock without its
+jitter. A frame dropped on the way leaves its frame number out, so it is a gap, not a longer step.
+`timing_basis` is then `host_clock_fitted`; `source_t_ms` (and `t_ms`) are these times, in ms since the
+first frame. The stamps as taken are kept in `raw_timestamps.csv` (`source_t_ms`, and the wall-clock
+`capture_unix_ms`), and `metadata.json` > `source` > `origin_unix_ms` is the wall-clock time of the first
+frame, for matching with other modules on the same computer. The measurement record has no new field.
+If the camera's backend gives frames a timestamp of its own (`CAP_PROP_POS_MSEC`), it is kept in
+`raw_timestamps.csv` (`device_t_ms`) and summarised in `summary.json` > `source` > `device_clock`, but not
+used yet; whether the presentation camera gives correct ones has not been checked.
+
+`summary.json` > `timing` has the speed and delay numbers: `processing_fps` (frames measured per second of
+measuring), and for a live trial `fps` and `frame_period_ms` (the camera's real rate, from the stamps),
+`stamp_lateness_ms` (how late frames were stamped: median, 95th percentile, most), `frames_missing`, and
+`latency_ms`, the delay from a frame's stamp until the measurement took it (`queue`), until its positions
+were known (`detection`) and until its record was written and handed to the TCP sender (`record`, which
+includes the wait for the acceleration window). If frames came more than 2 % faster or slower than the
+camera reported, a warning says so.
 
 If the measurement cannot keep up with the frame rate, the oldest waiting frame is dropped (as a camera
 would lose it), a warning is printed and `summary.json` > `source` counts it (`frames_captured`,
@@ -164,12 +185,13 @@ would lose it), a warning is printed and `summary.json` > `source` counts it (`f
 
 Raw recording: unless `--no-raw` is given, every captured frame is also written to the trial folder as
 `raw.avi` (MJPEG, quality 95; about 7.7 MB/s for 1080p at 30 fps, so about 0.5 GB per minute) and
-`raw_timestamps.csv` (`raw_frame`, `video_frame`, `source_t_ms`, `capture_unix_ms`). It starts before the
+`raw_timestamps.csv` (`raw_frame`, `video_frame`, `source_t_ms`, `capture_unix_ms`, `device_t_ms`). It starts before the
 zero, so it is kept even if no zero was taken. Measure it again, for example with other settings:
 
     python track.py trials/<trial_id>/raw.avi --timestamps trials/<trial_id>/raw_timestamps.csv --ref-mm D --zero-at 2 --no-window
 
-This gives back the same frame numbers and times as the live trial. MJPEG is not lossless: on
+This gives back the same frame numbers and times as the live trial (the frame times are fitted from the
+same stamps in the same way). MJPEG is not lossless: on
 `Bilinen_Hareket_Module3.MOV` the positions came back within 0.015 mm and one marker value in 4612 changed
 validity.
 
@@ -221,13 +243,14 @@ marker plane); `--mm-per-px 0.5`. Other options: `python track.py --help`.
 | `measurements.jsonl` | same data in the documented schema; each marker has `ax_m_s2`, `vx_mm_s`, `accel_valid`, `accel_reason` next to `x_mm`; invalid is `null` |
 | `events.jsonl` | `marker_lost` after 3 bad frames in a row, `marker_recovered` on return |
 | `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions; for a live trial (or `--timestamps`) also `source`: kind, camera format asked for and received, `origin_unix_ms` |
-| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings`; for a live trial the frame counters under `source` (with the raw recording's under `source.raw`); with `--publish`, the TCP counters under `publish` |
+| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings`; `timing` (processing rate; live: frame rate, stamp lateness, delays); for a live trial the frame counters under `source` (with the raw recording's under `source.raw`); with `--publish`, the TCP counters under `publish` |
 | `raw.avi`, `raw_timestamps.csv` | live trials only (not with `--no-raw`): every captured frame and its times |
 | `annotated.mp4` | only with `--save-video`; shows each target's acceleration and position |
 | `plot.png`, `plot_displacement.png` | after `python plot.py trials/<trial_id>` |
 
 `timing_basis`: `video_timestamps` (from the file), `declared_constant_fps` (`--assume-fps`, and mock
-records), `host_clock` (live, or a raw recording measured again with `--timestamps`).
+records), `host_clock_fitted` (live, or a raw recording measured again with `--timestamps`: frame times
+fitted to the host clock, see "Timing of a live trial"). Trials made before this had `host_clock`.
 `stop_reason`: `end_of_video`, `user_stop` (Q or Ctrl+C), `camera_stopped` (no frames from the camera),
 or `error: ...`.
 Acceleration reasons: `ok`, `gap_in_window`, `edge`, `too_few_points`.
@@ -249,4 +272,8 @@ Sharpness limits (10 / 50) were set from the first phone pilot video and are sti
 ## Not in this version
 
 Lens-distortion correction (F02/F03). The live camera path has been tried with a stand-in camera in the
-tests and with `--simulate-live`, not yet with the presentation camera (an iPhone on a Mac).
+tests and with `--simulate-live`, not yet with the presentation camera (an iPhone on a Mac). A frame the
+camera itself skips without its frame counter showing it is not detected: in a simulation the acceleration
+in the frames around it was wrong by more than its peak, and for the next 6 s off by about 1.5 % at 30 fps
+(0.7 % at 60 fps) while the frame period settled. The camera's own frame timestamps, which would show such
+a skip, are recorded where the backend gives them, but not used.
