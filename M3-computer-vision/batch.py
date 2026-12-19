@@ -38,6 +38,8 @@ def process(video, trial_id, args):
             "--no-window", "--out", args.out, "--trial-id", trial_id]
     if args.config:
         argv += ["--config", args.config]
+    if args.calibration:
+        argv += ["--calibration", args.calibration]
     if not args.no_video:
         argv.append("--save-video")
     try:
@@ -64,6 +66,7 @@ def main(argv=None):
     p.add_argument("--stamp", default=None,
                    help='suffix for the trial folders (default: date-time; "" for none)')
     p.add_argument("--config", help="config file (default: config.json next to track.py)")
+    p.add_argument("--calibration", help="lens calibration from calibrate.py, used for every video")
     p.add_argument("--no-video", action="store_true", help="skip the annotated video (faster)")
     args = p.parse_args(argv)
 

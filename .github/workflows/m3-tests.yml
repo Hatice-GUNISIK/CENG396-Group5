@@ -49,6 +49,11 @@ jobs:
           python synthetic.py
           python track.py synthetic.mp4 --ref-mm 440 --zero-at 0 --no-window --trial-id ci
           python plot.py trials/ci
+      - name: Lens calibration end to end
+        run: |
+          python make_board.py
+          python synthetic_lens.py
+          python calibrate.py synthetic_board --out calibration.json
 
   # After every push that passes the tests: processes the recorded videos on macOS, the
   # presentation platform, and uploads the trial folders that go into M3-computer-vision/results/

@@ -16,6 +16,8 @@ summary.json > timing gives the processing rate, the frame period, how late fram
 and, live, the delay from capture to record.
 
 With --publish HOST:PORT every record is also sent to Module 4 over TCP (NDJSON, see publish.py).
+With --calibration calibration.json (from calibrate.py) the marker corners are corrected for lens
+distortion before anything is measured; the image must have the calibrated size.
 
 Keys in the window:  SPACE pause (video file only)   Z take zero (model must be still)   Q quit
 Without a window, Ctrl+C ends a live trial (the records so far are kept).
@@ -35,6 +37,7 @@ import cv2
 import numpy as np
 
 import core
+import lens
 import publish
 import sources
 from core import SetupError
@@ -268,6 +271,7 @@ def run(args):  # F21
     if args.assume_fps is not None and args.assume_fps <= 0:
         raise SetupError("--assume-fps must be positive.")
     check_source_options(args)
+    lens_ = lens.load(args.calibration) if args.calibration else None    # F02
 
     scale, scale_info = None, {"method": "reference_distance"}
     if args.mm_per_px is not None:
@@ -282,6 +286,10 @@ def run(args):  # F21
         else:
             scale, pts = pick_ruler(args.video, args.ruler_at, args.assume_fps, args.ruler_mm, args.timestamps)
         scale_info = {"method": "ruler", "distance_mm": args.ruler_mm, "points_px": pts}
+        if lens_:        # the clicked ends are in the camera image; measure between the corrected ones
+            fixed = [tuple(float(v) for v in q) for q in lens_.undistort(pts)]
+            scale = core.scale_from_points(*fixed, args.ruler_mm)
+            scale_info["points_lens_corrected_px"] = fixed
     elif cfg["reference_distance_mm"] is None:
         raise SetupError("No scale: give --ref-mm (distance between reference marker centres), "
                          "--ruler-mm or --mm-per-px.")
@@ -326,6 +334,8 @@ def run(args):  # F21
                 save_frame(draw(p["img"], p["det"], cfg, p["results"], p["message"], p["t"]))
 
     try:
+        if lens_ and getattr(source, "actual", None):    # a camera: its frame size is already known
+            lens_.check_size(source.actual["width"], source.actual["height"])
         server = start_publisher(args)
         if live:
             if not args.no_raw:
@@ -350,7 +360,9 @@ def run(args):  # F21
                     origin_unix = round(frame.capture_unix_ms - frame.t_ms, 3)
             else:
                 number, t = core.file_frame_number(frame.t_ms, fps, number), frame.t_ms
-            det = core.detect(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), detector, cfg)
+            if lens_ and len(taken) == 1:
+                lens_.check_size(img.shape[1], img.shape[0])     # stops before anything is measured
+            det = core.detect(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), detector, cfg, lens_)
             results = None
             if state == "waiting" and args.zero_at is not None and t >= args.zero_at * 1000:
                 state, capture = "zeroing", core.ZeroCapture(cfg)
@@ -399,7 +411,9 @@ def run(args):  # F21
                                 "window_counted_in": "frames",
                                 "frames_each_side": accel.k,
                                 **core.accel_response(cfg, fps, zero["noise_mm"])},
-                            "lens_correction": "none", "validated": False,
+                            "lens_correction": "corner_points" if lens_ else "none",
+                            **({"calibration": lens_.info(Path(args.calibration).resolve())} if lens_ else {}),
+                            "validated": False,
                             "note": "Demonstration output. Accuracy has not been validated.",
                             "versions": {"python": platform.python_version(),
                                          "opencv": cv2.__version__, "numpy": np.__version__}})
@@ -577,6 +591,8 @@ def main(argv=None):
     p.add_argument("--timestamps", metavar="CSV",
                    help="frame times of a live trial's raw.avi (its raw_timestamps.csv), to measure it again")
     p.add_argument("--config", default=str(Path(__file__).with_name("config.json")))
+    p.add_argument("--calibration", metavar="JSON",
+                   help="lens calibration from calibrate.py: correct the marker corners for lens distortion")
     p.add_argument("--ref-mm", type=float, help="measured horizontal distance between reference marker centres")
     p.add_argument("--ruler-mm", type=float, help="known ruler length; you click both ends")
     p.add_argument("--ruler-at", type=float, default=0.0, help="video time (s) of the frame to click on")

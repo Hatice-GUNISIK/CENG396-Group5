@@ -3,6 +3,7 @@ import contextlib
 import csv
 import io
 import json
+import math
 import os
 import socket
 import sys
@@ -17,13 +18,17 @@ import cv2
 import numpy as np
 
 import batch
+import calibrate
 import core
+import lens
+import make_board
 import make_examples
 import mock_records
 import publish
 import run_live_demo
 import sources
 import synthetic as syn
+import synthetic_lens as syl
 import track
 
 HERE = Path(__file__).parent
@@ -1749,6 +1754,20 @@ class LiveTrack(unittest.TestCase):
         self.assertEqual(summary["stop_reason"], "user_stop")
         self.assertEqual(len(recs), 7, "frames measured before the stop are all written")
 
+    def test_camera_of_other_size_than_the_calibration_stops_at_once(self):
+        cam = FakeCamera(still_images(5))
+        small = lens.to_record(syl.K_TRUE, syl.D_TRUE, (syl.W, syl.H), 0.05, 9, 6, 25, 1, [])
+        Path("small.json").write_text(json.dumps(small), encoding="utf-8")
+        err = io.StringIO()
+        with mock.patch.object(sources, "open_capture", lambda i, api: cam), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = track.main(["--camera", "0", "--ref-mm", str(syn.REF_MM), "--zero-at", "0", "--no-window",
+                               "--trial-id", "calcam", "--calibration", "small.json"])
+        self.assertEqual(code, 1)
+        self.assertIn("800x600", err.getvalue())
+        self.assertFalse(Path("trials/calcam").exists(), "no trial folder, no raw recording")
+        self.assertTrue(cam.released)
+
     def test_source_options(self):
         write_clip("clip.mp4", still_images(3))
         bad = [[], ["clip.mp4", "--camera", "0"], ["--camera", "0", "--simulate-live", "clip.mp4"],
@@ -1893,6 +1912,279 @@ class LiveDemo(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(why, text)
         self.assertFalse(Path("trials").exists())
+
+
+BOARDS = []
+
+
+def boards(n=15):
+    """The rendered board views (made once; each call gets copies)."""
+    if not BOARDS:
+        BOARDS.extend(syl.board_images(15))
+    return [b.copy() for b in BOARDS[:n]]
+
+
+def ideal_to_camera(ideal_px, K, D):
+    """Where a lens (K, D) puts the points a distortion-free lens with the same K puts at ideal_px."""
+    p = np.asarray(ideal_px, float)
+    rays = np.column_stack([(p[:, 0] - K[0, 2]) / K[0, 0], (p[:, 1] - K[1, 2]) / K[1, 1], np.ones(len(p))])
+    out, _ = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), K, D)
+    return out.reshape(-1, 2)
+
+
+class LensCalibration(unittest.TestCase):
+    """Calibration from rendered boards seen through a lens with known K and distortion."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.images = boards(15)
+        cls.views = [(f"v{k}", lens.find_board(img, syl.COLS, syl.ROWS)) for k, img in enumerate(cls.images)]
+        cls.cal = lens.calibrate(cls.views, (syl.W, syl.H), syl.COLS, syl.ROWS, syl.SQUARE_MM)
+
+    def test_board_found_in_every_view(self):
+        self.assertTrue(all(c is not None for _, c in self.views))
+        self.assertEqual(self.cal["views_used"], 15)
+        self.assertEqual(self.cal["image_size"], [syl.W, syl.H])
+
+    def test_known_lens_recovered(self):
+        K = np.array(self.cal["camera_matrix"])
+        self.assertLess(self.cal["rms_px"], 0.2)
+        for got, want in ((K[0, 0], syl.K_TRUE[0, 0]), (K[1, 1], syl.K_TRUE[1, 1])):
+            self.assertAlmostEqual(got / want, 1, delta=0.01)
+        self.assertAlmostEqual(K[0, 2], syl.K_TRUE[0, 2], delta=3)
+        self.assertAlmostEqual(K[1, 2], syl.K_TRUE[1, 2], delta=3)
+        self.assertAlmostEqual(self.cal["dist_coeffs"][0], syl.D_TRUE[0], delta=0.02)
+
+    def test_corrected_points_within_a_tenth_of_a_pixel(self):
+        """Points seen through the lens, corrected with the recovered calibration, land where a
+        distortion-free lens would put them: under 0.1 px everywhere the boards covered.
+
+        The recovered camera matrix is itself a little off (fx by ~0.2 %). That only scales and
+        shifts the whole corrected image, which the reference markers' scale and the zero take out,
+        so the comparison allows such a scale and shift (and checks they are small)."""
+        L = lens.Lens(self.cal)
+        hull = cv2.convexHull(np.concatenate([c for _, c in self.views]).astype(np.float32))
+        u, v = np.meshgrid(np.linspace(0, syl.W, 60), np.linspace(0, syl.H, 45))
+        ideal = np.column_stack([u.ravel(), v.ravel()])
+        seen = ideal_to_camera(ideal, syl.K_TRUE, syl.D_TRUE)
+        inside = np.array([cv2.pointPolygonTest(hull, (float(a), float(b)), False) >= 0 for a, b in seen])
+        ideal, seen = ideal[inside], seen[inside]
+        self.assertGreater(len(ideal), 1500, "the boards cover most of the image")
+        self.assertGreater(np.linalg.norm(seen - ideal, axis=1).max(), 30, "the lens distorts strongly")
+        fixed = L.undistort(seen)
+        fitted = np.empty_like(fixed)
+        for k in (0, 1):
+            A = np.column_stack([fixed[:, k], np.ones(len(fixed))])
+            (scale, shift), *_ = np.linalg.lstsq(A, ideal[:, k], rcond=None)
+            self.assertAlmostEqual(scale, 1, delta=0.005)
+            self.assertLess(abs(shift), 3)
+            fitted[:, k] = A @ (scale, shift)
+        err = np.linalg.norm(fitted - ideal, axis=1)
+        print(f"\n    lens correction on rendered boards: max {err.max():.3f} px, "
+              f"p95 {np.percentile(err, 95):.3f} px, {len(err)} points", file=sys.stderr)
+        self.assertLess(err.max(), 0.1)
+
+    def test_true_lens_corrects_exactly(self):
+        L = lens.Lens(lens.to_record(syl.K_TRUE, syl.D_TRUE, (syl.W, syl.H), 0, syl.COLS, syl.ROWS,
+                                     syl.SQUARE_MM, 1, []))
+        u, v = np.meshgrid(np.linspace(0, syl.W, 30), np.linspace(0, syl.H, 20))
+        ideal = np.column_stack([u.ravel(), v.ravel()])
+        self.assertLess(np.abs(L.undistort(ideal_to_camera(ideal, syl.K_TRUE, syl.D_TRUE)) - ideal).max(), 1e-6)
+
+    def test_too_few_views_or_too_large_error_is_refused(self):
+        with self.assertRaisesRegex(core.SetupError, "at least 10"):
+            lens.calibrate(self.views[:6], (syl.W, syl.H), syl.COLS, syl.ROWS, syl.SQUARE_MM)
+        with self.assertRaisesRegex(core.SetupError, "above the limit"):
+            lens.calibrate(self.views, (syl.W, syl.H), syl.COLS, syl.ROWS, syl.SQUARE_MM, max_rms_px=0.01)
+        with self.assertRaisesRegex(core.SetupError, "different"):
+            lens.calibrate(self.views, (syl.W, syl.H), 6, 6, syl.SQUARE_MM)
+
+    def test_other_image_size_is_refused(self):
+        L = lens.Lens(self.cal)
+        L.check_size(syl.W, syl.H)
+        with self.assertRaisesRegex(core.SetupError, "1280x720 .* 800x600"):
+            L.check_size(1280, 720)
+
+    def test_calibration_id_follows_the_values(self):
+        args = (syl.K_TRUE, syl.D_TRUE, (syl.W, syl.H), 0.1, 9, 6, 25.0, 1.0, [])
+        a, b = lens.to_record(*args), lens.to_record(*args)
+        self.assertEqual(a["calibration_id"], b["calibration_id"])
+        self.assertNotEqual(a["calibration_id"], lens.to_record(syl.K_TRUE, syl.D_TRUE * 0.5, *args[2:])["calibration_id"])
+
+    def test_malformed_calibration_is_refused(self):
+        good = json.loads(json.dumps(self.cal))
+        lens.Lens(good)
+        bad = []
+        for change in (lambda r: r.update(kind="something_else"),
+                       lambda r: r.update(camera_matrix=[[1, 0], [0, 1]]),
+                       lambda r: r["camera_matrix"][0].__setitem__(0, float("nan")),
+                       lambda r: r["camera_matrix"][0].__setitem__(0, -700.0),
+                       lambda r: r.update(dist_coeffs=[0.1, 0.2, 0.3]),
+                       lambda r: r["dist_coeffs"].__setitem__(0, float("inf")),
+                       lambda r: r.update(image_size=[800]),
+                       lambda r: r.update(image_size=[0, 600]),
+                       lambda r: r.pop("calibration_id")):
+            r = json.loads(json.dumps(self.cal))
+            change(r)
+            bad.append(r)
+        for r in bad:
+            with self.assertRaises(core.SetupError, msg=str(r)[:200]):
+                lens.Lens(r)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(core.SetupError, "Cannot read"):
+                lens.load(Path(d) / "missing.json")
+            (Path(d) / "list.json").write_text("[1, 2]", encoding="utf-8")
+            with self.assertRaisesRegex(core.SetupError, "not a JSON object"):
+                lens.load(Path(d) / "list.json")
+
+
+class LensMarkers(Base):
+    """F07's correction in detection: markers seen through a distorting lens."""
+    K = np.array([[900.0, 0, 640], [0, 900.0, 360], [0, 0, 1]])
+    D = np.array([-0.2, 0.05, 0.0, 0.0, 0.0])
+
+    def setUp(self):
+        super().setUp()
+        self.lens = lens.Lens(lens.to_record(self.K, self.D, (syn.W, syn.H), 0, 9, 6, 25.0, 1, []))
+
+    def scene(self, base_mm=0.0):
+        pos = dict(syn.HOME)
+        pos["BASE"] = (pos["BASE"][0] + base_mm / syn.MM_PER_PX, pos["BASE"][1])
+        ideal = syn.render(self.cfg, pos)
+        return ideal, syl.distort_image(ideal, self.K, self.D)
+
+    def test_corrected_centres_match_the_distortion_free_image(self):
+        ideal, seen = self.scene()
+        truth = core.detect(ideal, self.detector, self.cfg)
+        fixed = core.detect(seen, self.detector, self.cfg, self.lens)
+        plain = core.detect(seen, self.detector, self.cfg)
+        worst_fixed = worst_plain = 0
+        for i, d in truth.items():
+            self.assertTrue(fixed[i]["usable"], i)
+            worst_fixed = max(worst_fixed, math.hypot(fixed[i]["u"] - d["u"], fixed[i]["v"] - d["v"]))
+            worst_plain = max(worst_plain, math.hypot(plain[i]["u"] - d["u"], plain[i]["v"] - d["v"]))
+            self.assertAlmostEqual(fixed[i]["side"], d["side"], delta=0.2)
+            np.testing.assert_allclose(fixed[i]["corners"], plain[i]["corners"], atol=1e-9,
+                                       err_msg="corners stay in camera-image pixels")
+        self.assertGreater(worst_plain, 5)
+        self.assertLess(worst_fixed, 0.1)
+
+    def test_displacement_with_and_without_correction(self):
+        def measured(use_lens):
+            det0 = core.detect(self.scene()[1], self.detector, self.cfg, self.lens if use_lens else None)
+            z = core.ZeroCapture(self.cfg)
+            while not z.add(det0):
+                pass
+            zero = z.finish()
+            det = core.detect(self.scene(20.0)[1], self.detector, self.cfg, self.lens if use_lens else None)
+            return {m["name"]: m["x_mm"] for m in core.displacements(det, zero, self.cfg)[0]}
+        fixed, plain = measured(True), measured(False)
+        self.assertAlmostEqual(fixed["BASE"], 20.0, delta=0.05)
+        self.assertGreater(abs(plain["BASE"] - 20.0), 0.2, "without the correction the lens bends the result")
+
+
+class LensCommands(unittest.TestCase):
+    def setUp(self):
+        self.old = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        os.chdir(self.tmp.name)
+
+    def tearDown(self):
+        os.chdir(self.old)
+        self.tmp.cleanup()
+
+    def test_calibrate_folder_rejects_other_size_and_keeps_old_file_on_failure(self):
+        Path("boards").mkdir()
+        for k, img in enumerate(boards(12)):
+            syl.write_png(Path(f"boards/view_{k:02d}.png"), img)
+        small = cv2.resize(boards(1)[0], (640, 480))
+        syl.write_png(Path("boards/view_99_small.png"), small)
+        Path("boards/notes.txt").write_text("not an image", encoding="utf-8")
+        self.assertEqual(quiet(calibrate.main, ["boards", "--out", "cal.json"]), 0)
+        cal = json.loads(Path("cal.json").read_text(encoding="utf-8"))
+        self.assertEqual(cal["image_size"], [syl.W, syl.H])
+        self.assertEqual(cal["views_used"], 12)
+        self.assertEqual([r["name"] for r in cal["views_rejected"]], ["view_99_small.png"])
+        self.assertIn("640x480", cal["views_rejected"][0]["reason"])
+        self.assertEqual(cal["source"]["kind"], "images")
+        self.assertEqual(lens.load("cal.json").id, cal["calibration_id"])
+        before = Path("cal.json").read_bytes()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(calibrate.main(["boards", "--out", "cal.json", "--max-rms", "0.001"]), 1)
+            self.assertEqual(calibrate.main(["boards", "--out", "cal.json", "--min-views", "13"]), 1)
+        self.assertIn("above the limit", err.getvalue())
+        self.assertIn("at least 13", err.getvalue())
+        self.assertEqual(Path("cal.json").read_bytes(), before, "a failed calibration keeps the earlier file")
+        self.assertFalse(Path("cal.json.tmp").exists())
+
+    def test_calibrate_from_video(self):
+        writer = cv2.VideoWriter("board.avi", cv2.VideoWriter_fourcc(*"MJPG"), 4, (syl.W, syl.H))
+        self.assertTrue(writer.isOpened())
+        for img in boards(12):
+            for _ in range(2):
+                writer.write(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))
+        writer.release()
+        self.assertEqual(quiet(calibrate.main, ["board.avi", "--out", "cal.json"]), 0)
+        cal = json.loads(Path("cal.json").read_text(encoding="utf-8"))
+        self.assertEqual(cal["source"]["kind"], "video")
+        self.assertEqual(cal["views_used"], 12)
+        self.assertEqual(cal["images_tried"], 12, "one frame every 0.5 s of a 4 fps video")
+        self.assertAlmostEqual(cal["camera_matrix"][0][0] / syl.K_TRUE[0, 0], 1, delta=0.02)
+
+    def test_calibrate_argument_errors(self):
+        for argv in ([], ["boards", "--camera", "0"], ["boards", "--seconds", "5"],
+                     ["boards", "--cols", "6", "--rows", "6"], ["boards", "--square-mm", "0"]):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(calibrate.main(argv), 1, argv)
+
+    def test_make_board(self):
+        ops = make_board.board_ops(9, 6, 25, make_board.PAGES["a4"])
+        self.assertEqual(sum(o.endswith(" re f") for o in ops), 35)
+        with self.assertRaisesRegex(core.SetupError, "does not fit"):
+            make_board.board_ops(9, 6, 30, make_board.PAGES["a4"])
+        self.assertEqual(quiet(make_board.main, ["--out", "board.pdf"]), 0)
+        pdf = Path("board.pdf").read_bytes()
+        self.assertTrue(pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF"))
+        self.assertIn(b"--cols 9 --rows 6 --square-mm 25", pdf)
+        self.assertEqual(quiet(make_board.main, ["--square-mm", "40", "--out", "big.pdf"]), 1)
+
+    def test_track_with_calibration(self):
+        quiet(syn.main)
+        common = ["synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0", "--no-window"]
+        K = np.array([[1000.0, 0, 640], [0, 1000.0, 360], [0, 0, 1]])
+        flat = lens.to_record(K, np.zeros(5), (syn.W, syn.H), 0.05, 9, 6, 25, 1, [])
+        small = lens.to_record(syl.K_TRUE, syl.D_TRUE, (syl.W, syl.H), 0.05, 9, 6, 25, 1, [])
+        Path("flat.json").write_text(json.dumps(flat), encoding="utf-8")
+        Path("small.json").write_text(json.dumps(small), encoding="utf-8")
+        self.assertEqual(quiet(track.main, [*common, "--trial-id", "plain"]), 0)
+        self.assertEqual(quiet(track.main, [*common, "--trial-id", "flat", "--calibration", "flat.json"]), 0)
+
+        def records(t):
+            return [json.loads(s) for s in Path(f"trials/{t}/measurements.jsonl").read_text(encoding="utf-8").splitlines()]
+        plain, flat = records("plain"), records("flat")
+        self.assertEqual(len(plain), len(flat))
+        for a, b in zip(plain, flat):
+            self.assertEqual(sorted(a), sorted(b), "the record schema does not change")
+            for ma, mb in zip(a["markers"], b["markers"]):
+                self.assertEqual(ma["valid"], mb["valid"])
+                if ma["valid"]:
+                    self.assertAlmostEqual(ma["x_mm"], mb["x_mm"], delta=1e-6)
+        meta = json.loads(Path("trials/flat/metadata.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["lens_correction"], "corner_points")
+        self.assertEqual(meta["calibration"]["calibration_id"], lens.load("flat.json").id)
+        meta = json.loads(Path("trials/plain/metadata.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["lens_correction"], "none")
+        self.assertNotIn("calibration", meta)
+
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(track.main([*common, "--trial-id", "small", "--calibration", "small.json"]), 1)
+            self.assertEqual(track.main([*common, "--trial-id", "none", "--calibration", "missing.json"]), 1)
+        self.assertIn("1280x720", err.getvalue())
+        self.assertIn("800x600", err.getvalue())
+        self.assertIn("Cannot read calibration", err.getvalue())
+        self.assertFalse(Path("trials/small").exists(), "nothing is written when the size does not match")
 
 
 class Portability(unittest.TestCase):
