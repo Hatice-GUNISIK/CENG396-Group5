@@ -49,3 +49,32 @@ jobs:
           python synthetic.py
           python track.py synthetic.mp4 --ref-mm 440 --zero-at 0 --no-window --trial-id ci
           python plot.py trials/ci
+
+  # Run by hand (Actions > M3 tests > Run workflow): processes the recorded videos on macOS, the
+  # presentation platform, and uploads the trial folders that go into M3-computer-vision/results/.
+  results:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: M3-computer-vision
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: M3-computer-vision/requirements.txt
+      - name: Install
+        run: python -m pip install -r requirements.txt
+      - name: Process the recorded videos
+        run: python batch.py --ref-mm 299 --zero-at 1 --out results-macos --stamp= --no-video
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m3-results-macos-${{ github.sha }}
+          path: M3-computer-vision/results-macos/
+          if-no-files-found: error
+          retention-days: 30

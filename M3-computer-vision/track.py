@@ -1,7 +1,7 @@
 """Strata Module 3, demonstration version: marker acceleration (and displacement) from a recorded video.
 
 Acceleration is calculated from the tracked displacement, so each record is written about
-accel_half_window_s (0.2 s) after its frame.
+accel_half_window_s (0.11 s) after its frame.
 
 Keys in the window:  SPACE pause   Z take zero (model must be still)   Q quit
 """
@@ -127,7 +127,7 @@ def names_first(cfg):
 
 
 class TrialLog:  # F16, F17, F20
-    def __init__(self, root, trial_id, cfg, meta):
+    def __init__(self, root, trial_id, cfg, meta, fps):
         self.dir = Path(root) / trial_id
         try:
             self.dir.mkdir(parents=True)
@@ -140,6 +140,7 @@ class TrialLog:  # F16, F17, F20
                                     "peak_abs_m_s2": None, "rms_m_s2": None, "invalid_reasons": {}}}
                       for n in cfg["targets"]}
         self.sumsq = {n: 0.0 for n in cfg["targets"]}
+        self.fps, self.t_ms, self.x_mm = fps, [], {n: [] for n in cfg["targets"]}
         self.write_json("metadata.json", meta)
         self.jsonl = open(self.dir / "measurements.jsonl", "w", encoding="utf-8")
         self.events = open(self.dir / "events.jsonl", "w", encoding="utf-8")
@@ -164,7 +165,9 @@ class TrialLog:  # F16, F17, F20
                "timing_basis": timing, "status": status, "markers": results, "events": events}
         self.jsonl.write(json.dumps(rec, allow_nan=False) + "\n")
         row = [frame_id, video_frame, f"{t:.3f}", f"{source_t:.3f}", status]
+        self.t_ms.append(t)
         for m in results:
+            self.x_mm[m["name"]].append(m["x_mm"])
             # An invalid value is an EMPTY cell, so it can never be read as 0.
             cell = lambda v, f: "" if v is None else f % v
             row += [cell(m["ax_m_s2"], "%.5f"), m["accel_reason"], cell(m["vx_mm_s"], "%.3f"),
@@ -197,10 +200,15 @@ class TrialLog:  # F16, F17, F20
     def close(self, reason):
         for f in (self.jsonl, self.events, self.csv_file):
             f.close()
+        warnings = []
         for n, s in self.stats.items():
             if s["accel"]["valid"]:
                 s["accel"]["rms_m_s2"] = math.sqrt(self.sumsq[n] / s["accel"]["valid"])
-        summary = {"stop_reason": reason, "frames_measured": self.count, "targets": self.stats}
+            s["dominant_frequency"], w = core.motion_check(n, self.t_ms, self.x_mm[n], self.cfg, self.fps)
+            if w:
+                warnings.append(w)
+        summary = {"stop_reason": reason, "frames_measured": self.count, "targets": self.stats,
+                   "warnings": warnings}
         self.write_json("summary.json", summary)
         return summary
 
@@ -283,7 +291,7 @@ def run(args):  # F21
                 try:
                     if capture.add(det):
                         zero = capture.finish(scale)
-                        warns = core.setup_warnings(zero, cfg)
+                        warns = core.setup_warnings(zero, cfg) + core.accel_window_warnings(cfg, fps)
                         log = TrialLog(args.out, trial_id, cfg, {
                             "trial_id": trial_id, "video": str(Path(args.video).resolve()),
                             "image_size": [img.shape[1], img.shape[0]], "timing_basis": timing,
@@ -299,7 +307,7 @@ def run(args):  # F21
                             "lens_correction": "none", "validated": False,
                             "note": "Demonstration output. Accuracy has not been validated.",
                             "versions": {"python": platform.python_version(),
-                                         "opencv": cv2.__version__, "numpy": np.__version__}})
+                                         "opencv": cv2.__version__, "numpy": np.__version__}}, fps)
                         state = "measuring"
                         print(f"Zero taken. Scale {zero['mm_per_px']:.4f} mm/pixel.")
                         for w in warns:
@@ -353,7 +361,12 @@ def run(args):  # F21
     print("Displacement:")
     for n, s in summary["targets"].items():
         span = "no valid data" if s["valid"] == 0 else f"{s['min_mm']:+.2f} to {s['max_mm']:+.2f} mm"
-        print(f"  {n}: {s['valid']} valid, {s['invalid']} invalid, {span}")
+        d = s["dominant_frequency"]
+        main = (f", main motion {d['hz']:.2f} Hz (acceleration filter keeps {d['accel_gain']:.0%})"
+                if d["hz"] is not None else f", main motion: none ({d['reason']})")
+        print(f"  {n}: {s['valid']} valid, {s['invalid']} invalid, {span}{main}")
+    for w in summary["warnings"]:
+        print("WARNING:", w)
 
 
 def nominal_fps(path):

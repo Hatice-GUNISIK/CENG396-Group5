@@ -299,20 +299,121 @@ def fit_derivatives(t_s, x_mm, tc, order):
     return coef[1] / h, 2 * coef[2] / h ** 2
 
 
-def accel_response(cfg, fps, noise_mm=None, freqs_hz=(0.5, 1, 2, 3, 5)):
+def _frames_each_side(cfg, fps):
+    """Frames on each side of the centre that AccelStream puts in the window (|t - tc| <= h)."""
+    return int(math.floor(cfg["accel_half_window_s"] * fps + 1e-6 * fps))
+
+
+def _accel_weights(cfg, fps):
+    """The filter as weights on the window's positions, at a steady frame rate."""
+    k = _frames_each_side(cfg, fps)
+    t = np.arange(-k, k + 1) / fps
+    return t, 2 * np.linalg.pinv(np.vander(t, cfg["accel_poly_order"] + 1, increasing=True))[2]
+
+
+def accel_gain(cfg, fps, f_hz):
+    """Measured / true acceleration amplitude for a sine of f_hz (1.0 = exact)."""
+    t, w = _accel_weights(cfg, fps)
+    return float(w @ np.cos(2 * np.pi * f_hz * t) / -(2 * np.pi * f_hz) ** 2)
+
+
+def accel_response(cfg, fps, noise_mm=None, freqs_hz=(0.5, 1, 2, 3, 4, 5)):
     """What the acceleration filter does at a steady frame rate.
 
     gain: measured / true amplitude for a sine at each frequency (1.0 = exact).
     noise_m_s2: acceleration noise that a still position noise of noise_mm would give.
     """
-    k = int(round(cfg["accel_half_window_s"] * fps))
-    t = np.arange(-k, k + 1) / fps
-    w = 2 * np.linalg.pinv(np.vander(t, cfg["accel_poly_order"] + 1, increasing=True))[2]
-    gain = {str(f): round(float(w @ np.cos(2 * np.pi * f * t) / -(2 * np.pi * f) ** 2), 3) for f in freqs_hz}
-    out = {"frames_in_window": 2 * k + 1, "gain_at_hz": gain}
+    t, w = _accel_weights(cfg, fps)
+    gain = {str(f): round(accel_gain(cfg, fps, f), 3) for f in freqs_hz}
+    out = {"frames_in_window": len(t), "gain_at_hz": gain}
     if noise_mm is not None:
         out["noise_m_s2"] = {n: float(v * np.sqrt((w ** 2).sum()) / 1000) for n, v in noise_mm.items()}
     return out
+
+
+def accel_window_warnings(cfg, fps):
+    """Window settings that would quietly lose acceleration at this frame rate."""
+    out, h = [], cfg["accel_half_window_s"]
+    frames = 2 * _frames_each_side(cfg, fps) + 1
+    if frames < cfg["accel_poly_order"] + 3:
+        out.append(f"Acceleration window +-{h:g} s holds {frames} frames at {fps:g} fps; the fit needs "
+                   f"{cfg['accel_poly_order'] + 3}, so there will be no acceleration at all. "
+                   "Increase accel_half_window_s.")
+    margin_ms = min((h * fps) % 1, 1 - (h * fps) % 1) / fps * 1000
+    if margin_ms < 3:
+        out.append(f"Acceleration window +-{h:g} s: its edge falls within {margin_ms:.1f} ms of a frame at "
+                   f"{fps:g} fps, so timestamp jitter changes which frames are in it. Move "
+                   "accel_half_window_s off a whole number of frames (e.g. 0.11 s at 30 or 60 fps).")
+    return out
+
+
+MIN_FREQ_SEGMENT_S = 2.0     # shortest unbroken stretch the main frequency is taken from
+MIN_MOTION_MM = 1.0          # smaller peak-to-peak motion has no main frequency worth reporting
+LOW_GAIN = 0.9               # below this share of the true amplitude, the acceleration is shown too low
+
+
+def longest_valid_run(x_mm):
+    """(first, last) index of the longest stretch with no invalid (None) value, or None."""
+    best, start = None, None
+    for i, v in enumerate(list(x_mm) + [None]):
+        if v is not None and start is None:
+            start = i
+        elif v is None and start is not None:
+            if best is None or i - 1 - start > best[1] - best[0]:
+                best = (start, i - 1)
+            start = None
+    return best
+
+
+def dominant_frequency(t_ms, x_mm):
+    """Main frequency of a target's motion, from its longest unbroken stretch of valid positions.
+
+    The stretch is resampled to an even rate, detrended, Hann-windowed and zero-padded; the
+    strongest FFT peak above one cycle per stretch is refined by parabolic interpolation.
+    hz is None (never 0) when there is no valid data, the stretch is shorter than
+    MIN_FREQ_SEGMENT_S, or the motion is under MIN_MOTION_MM peak to peak.
+    """
+    none = {"hz": None, "amplitude_mm": None, "segment_s": None}
+    run = longest_valid_run(x_mm)
+    if run is None:
+        return {**none, "reason": "no_valid_data"}
+    t = np.asarray(t_ms[run[0]:run[1] + 1], float) / 1000
+    x = np.asarray(x_mm[run[0]:run[1] + 1], float)
+    seg = float(t[-1] - t[0]) if t.size > 1 else 0.0
+    if seg < MIN_FREQ_SEGMENT_S:
+        return {**none, "segment_s": seg, "reason": "too_short"}
+    dt = float(np.median(np.diff(t)))
+    tu = np.arange(t[0], t[-1] + dt / 2, dt)
+    xu = np.interp(tu, t, x)
+    xu = xu - np.polyval(np.polyfit(tu - tu[0], xu, 1), tu - tu[0])
+    if np.ptp(xu) < MIN_MOTION_MM:
+        return {**none, "segment_s": seg, "reason": "no_motion"}
+    win = np.hanning(xu.size)
+    n = 1 << int(math.ceil(math.log2(16 * xu.size)))
+    mag = np.abs(np.fft.rfft(xu * win, n))
+    freqs = np.fft.rfftfreq(n, dt)
+    lo = int(np.searchsorted(freqs, 1.0 / seg))
+    k = lo + int(np.argmax(mag[lo:-1]))
+    a, b, c = mag[k - 1], mag[k], mag[k + 1]
+    shift = 0.5 * (a - c) / (a - 2 * b + c) if (a - 2 * b + c) != 0 else 0.0
+    hz = float(freqs[k] + shift * (freqs[1] - freqs[0]))
+    amp = float(2 * (b - 0.25 * (a - c) * shift) / win.sum())
+    return {"hz": hz, "amplitude_mm": amp, "segment_s": seg, "reason": "ok"}
+
+
+def motion_check(name, t_ms, x_mm, cfg, fps):
+    """Main frequency of a target and how much of its acceleration the filter keeps there.
+
+    Returns (info, warning); warning is None unless the kept share is below LOW_GAIN.
+    """
+    info = dominant_frequency(t_ms, x_mm)
+    info["accel_gain"] = None if info["hz"] is None else round(accel_gain(cfg, fps, info["hz"]), 3)
+    warning = None
+    if info["accel_gain"] is not None and info["accel_gain"] < LOW_GAIN:
+        warning = (f"{name}: main motion at {info['hz']:.2f} Hz, where the acceleration filter keeps only "
+                   f"{info['accel_gain']:.0%} of the true amplitude, so the acceleration is shown too low. "
+                   "Use a higher frame rate or a smaller accel_half_window_s.")
+    return info, warning
 
 
 class AccelStream:
