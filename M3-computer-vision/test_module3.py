@@ -715,6 +715,17 @@ class Record(unittest.TestCase):
             with self.subTest(what), self.assertRaises(core.RecordError):
                 self.build(**kw)
 
+    def test_capture_time_only_when_given(self):
+        self.assertNotIn("capture_unix_ms", self.build(), "no field for a file or a mock")
+        rec = self.build(capture_unix_ms=1766160000123.456)
+        self.assertEqual(list(rec), ["type", "schema_version", "source", "trial_id", "frame_id", "video_frame",
+                                     "t_ms", "source_t_ms", "capture_unix_ms", "timing_basis", "status",
+                                     "markers", "events"])
+        self.assertEqual(rec["capture_unix_ms"], 1766160000123.456)
+        for bad in (float("nan"), float("inf"), "1766160000123", 0, -5.0, True):
+            with self.subTest(bad), self.assertRaises(core.RecordError):
+                self.build(capture_unix_ms=bad)
+
     def test_track_writes_every_record_through_build_record(self):
         old = os.getcwd()
         with tempfile.TemporaryDirectory() as d:
@@ -873,11 +884,39 @@ class ModuleFourContract(unittest.TestCase):
 
     def test_live_tcp_stream(self):
         """Module 4's own live mode (its TCP client and LiveAdapter) reads the published stream."""
+        cfg = core.load_config(HERE / "config.json")
+        self.through_live_adapter(list(core.make_mock_records(
+            cfg, "mock", 3, 30, {n: 10.0 for n in cfg["targets"]}, 2, [("FLOOR_1", 0.5, 1), ("REF_LEFT", 2, 2.3)])))
+
+    def test_capture_time_changes_nothing_in_module_4(self):
+        """Live records carry capture_unix_ms. Module 4's reader gives the same samples and events with
+        and without it, rejects nothing, and its live mode reads such a stream."""
+        old = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                write_clip("clip.mp4", still_images(60))
+                self.assertEqual(quiet(track.main, ["--simulate-live", "clip.mp4", "--ref-mm", "440", "--zero-at", "0",
+                                                    "--no-window", "--no-raw", "--trial-id", "live"]), 0)
+                recs = [json.loads(s) for s in
+                        Path("trials/live/measurements.jsonl").read_text(encoding="utf-8").splitlines()]
+            finally:
+                os.chdir(old)
+        self.assertGreater(len(recs), 20)
+        self.assertTrue(all(core._is_number(r.get("capture_unix_ms")) for r in recs))
+        for adapter in self.adapters:
+            for r in recs:
+                given = adapter.normalize(json.loads(json.dumps(r)))
+                without = adapter.normalize({k: v for k, v in r.items() if k != "capture_unix_ms"})
+                self.assertEqual(given.rejected, [])
+                self.assertEqual((given.samples, given.events, given.source_t_ms),
+                                 (without.samples, without.events, without.source_t_ms))
+        self.check(recs)
+        self.through_live_adapter(recs)
+
+    def through_live_adapter(self, recs):
         from app.adapters.live import LiveAdapter, ProducerSpec
         from app.clockmap import ClockRegistry
-        cfg = core.load_config(HERE / "config.json")
-        recs = list(core.make_mock_records(cfg, "mock", 3, 30, {n: 10.0 for n in cfg["targets"]}, 2,
-                                           [("FLOOR_1", 0.5, 1), ("REF_LEFT", 2, 2.3)]))
         server = publish.RecordServer("127.0.0.1", 0).start()
         self.addCleanup(server.close)
         live = LiveAdapter(ClockRegistry(), [ProducerSpec("m3", "127.0.0.1", server.port)])
@@ -1500,9 +1539,10 @@ class LiveTrack(unittest.TestCase):
         quiet(syn.main)
         common = ["--ref-mm", str(syn.REF_MM), "--zero-at", "0", "--no-window"]
         self.assertEqual(quiet(track.main, ["synthetic.mp4", *common, "--trial-id", "file"]), 0)
-        start = time.perf_counter()
+        start, wall_start = time.perf_counter(), time.time() * 1000
         self.assertEqual(quiet(track.main, ["--simulate-live", "synthetic.mp4", *common, "--trial-id", "live"]), 0)
         self.assertGreater(time.perf_counter() - start, syn.STILL_S + syn.MOVE_S - 0.5, "played in real time")
+        wall_end = time.time() * 1000
         file_recs, _, _ = self.load("file")
         live_recs, meta, summary = self.load("live")
         self.assertEqual(summary["source"]["frames_dropped"], 0)
@@ -1517,6 +1557,16 @@ class LiveTrack(unittest.TestCase):
             for a, b in zip(f["markers"], l["markers"]):
                 self.assertEqual((b["x_mm"], b["valid"], b["reason"]), (a["x_mm"], a["valid"], a["reason"]),
                                  (f["video_frame"], a["name"]))
+        # capture_unix_ms: each live record's (fitted) frame time on this computer's wall clock. A file
+        # has no capture time. capture_unix_ms - t_ms is the same for the whole trial.
+        self.assertFalse(any("capture_unix_ms" in r for r in file_recs))
+        origin = meta["source"]["origin_unix_ms"]
+        offsets = [r["capture_unix_ms"] - r["t_ms"] for r in live_recs]
+        for r in live_recs:
+            self.assertAlmostEqual(r["capture_unix_ms"], origin + r["source_t_ms"], delta=0.002)
+            self.assertTrue(wall_start <= r["capture_unix_ms"] <= wall_end, r["frame_id"])
+        self.assertLess(max(offsets) - min(offsets), 0.005)
+        self.assertIn("capture_unix_ms", meta["frame_times"])
         # The live frames reach the computer late by an amount that depends on the computer (on a
         # shared macOS runner a median of about 23 ms and up to about 80 ms). Their times are fitted
         # to the frame numbers, so the acceleration matches the file path anyway.
@@ -1561,8 +1611,8 @@ class LiveTrack(unittest.TestCase):
         self.assertEqual(len(again), len(live_recs))
         worst, same = 0.0, []
         for l, a in zip(live_recs, again):    # the same frames at the same times
-            self.assertEqual((a["video_frame"], a["source_t_ms"], a["t_ms"], a["timing_basis"]),
-                             (l["video_frame"], l["source_t_ms"], l["t_ms"], l["timing_basis"]))
+            self.assertEqual((a["video_frame"], a["source_t_ms"], a["t_ms"], a["timing_basis"], a["capture_unix_ms"]),
+                             (l["video_frame"], l["source_t_ms"], l["t_ms"], l["timing_basis"], l["capture_unix_ms"]))
             for m, n in zip(l["markers"], a["markers"]):
                 same.append((n["valid"], n["reason"]) == (m["valid"], m["reason"]))
                 if m["valid"] and n["valid"]:
@@ -1642,7 +1692,9 @@ class LiveTrack(unittest.TestCase):
         self.assertEqual(summary["stop_reason"], "camera_stopped")
         self.assertEqual(summary["source"]["frames_captured"], 45)
         self.assertEqual(summary["source"]["raw"]["frames_written"], 45)
-        self.assertNotIn("capture_unix_ms", recs[0], "the record schema is unchanged")
+        stamps = [r["capture_unix_ms"] for r in recs]
+        self.assertEqual(stamps, sorted(stamps))
+        self.assertAlmostEqual(stamps[0], meta["source"]["origin_unix_ms"] + recs[0]["source_t_ms"], delta=0.002)
         self.assertTrue(cam.released)
 
     def test_raw_recording_is_kept_when_no_zero_was_taken(self):

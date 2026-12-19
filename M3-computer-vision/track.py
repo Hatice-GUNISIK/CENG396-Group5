@@ -10,7 +10,8 @@ measured again later: track.py trials/<id>/raw.avi --timestamps trials/<id>/raw_
 Acceleration is calculated from the tracked displacement, so each record is written about
 accel_half_window_s (0.11 s) after its frame. A live source's frames are timed by their frame
 number at the camera's steady rate, fitted to the host clock (timing_basis "host_clock_fitted"),
-not by the moment each one reached the computer; raw_timestamps.csv keeps those moments.
+not by the moment each one reached the computer; raw_timestamps.csv keeps those moments. Live records
+also carry capture_unix_ms, that fitted time on the computer's wall clock (Unix ms).
 summary.json > timing gives the processing rate, the frame period, how late frames were stamped
 and, live, the delay from capture to record.
 
@@ -159,14 +160,14 @@ class TrialLog:  # F16, F17, F20
     def write_json(self, name, data):
         (self.dir / name).write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
-    def append(self, video_frame, source_t, timing, results, status, loss):
+    def append(self, video_frame, source_t, timing, results, status, loss, capture_unix_ms=None):
         if self.t0 is None:
             self.t0 = source_t
         t, frame_id = source_t - self.t0, self.count
         events = loss(frame_id, t)
         rec = core.build_record(self.cfg, trial_id=self.trial_id, frame_id=frame_id, video_frame=video_frame,
                                 source_t_ms=source_t, t0_ms=self.t0, timing_basis=timing,
-                                markers=results, events=events, status=status)
+                                markers=results, events=events, status=status, capture_unix_ms=capture_unix_ms)
         results = rec["markers"]
         line = json.dumps(rec, allow_nan=False)
         self.jsonl.write(line + "\n")
@@ -296,6 +297,7 @@ def run(args):  # F21
     losses, notice, reason, paused = core.LossTracker(cfg), "", None, False
     accel, pending = core.AccelStream(cfg, cfg["targets"], fps), collections.deque()
     number, taken, latency = None, [], {"queue": [], "detection": [], "record": []}
+    origin_unix = None             # live: Unix ms at host time 0, for each record's capture_unix_ms
     warned_drops, warned_at = 0, -math.inf
     win = "Strata Module 3"
 
@@ -317,7 +319,7 @@ def run(args):  # F21
             for m in p["results"]:
                 m.update(acc[m["name"]])
             log.append(p["idx"], p["t"], timing, p["results"], p["status"],
-                       lambda fid, ms, det=p["det"]: losses.update(det, fid, ms))
+                       lambda fid, ms, det=p["det"]: losses.update(det, fid, ms), p["unix"])
             if live:       # capture (host stamp) -> record written and handed to the TCP sender
                 latency["record"].append(source.clock.now_ms() - p["stamp"])
             if args.save_video:
@@ -342,6 +344,10 @@ def run(args):  # F21
             idx, img = frame.video_frame, frame.image
             if timer:      # steady time from the frame number; the frame number shows dropped frames
                 number, t = frame.video_frame, timer.add(frame.video_frame, frame.t_ms)
+                if origin_unix is None and frame.capture_unix_ms is not None:
+                    # Wall clock at host time 0, from the first frame (the same for a live trial and
+                    # its raw recording measured again, so both give the same capture_unix_ms).
+                    origin_unix = round(frame.capture_unix_ms - frame.t_ms, 3)
             else:
                 number, t = core.file_frame_number(frame.t_ms, fps, number), frame.t_ms
             det = core.detect(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), detector, cfg)
@@ -355,7 +361,8 @@ def run(args):  # F21
                 message = f"MEASURING ({status})"
                 pending.append({"idx": idx, "t": t, "results": results, "status": status, "det": det,
                                 "img": img if args.save_video else None, "message": message,
-                                "stamp": frame.t_ms})
+                                "stamp": frame.t_ms,
+                                "unix": None if origin_unix is None else round(origin_unix + t, 3)})
                 if live:
                     latency["detection"].append(source.clock.now_ms() - frame.t_ms)
                 release(accel.push(t, {m["name"]: m["x_mm"] for m in results}, number))
@@ -375,7 +382,10 @@ def run(args):  # F21
                                           "line under the host stamps of the last few seconds (late stamps do "
                                           "not pull it), and the times follow that line slowly",
                                 "history_s": core.FrameTimer.HISTORY_S, "pull_time_constant_s": core.FrameTimer.PULL_S,
-                                "host_stamps": "raw_timestamps.csv (when the raw frames are kept)"}
+                                "host_stamps": "raw_timestamps.csv (when the raw frames are kept)",
+                                "capture_unix_ms": "in each record: the fitted frame time (source_t_ms) on this "
+                                                   "computer's wall clock, Unix ms; capture_unix_ms - t_ms is the "
+                                                   "same for the whole trial"}
                         meta.update({
                             "image_size": [img.shape[1], img.shape[0]], "timing_basis": timing,
                             "scale": scale_info, "zero": zero, "warnings": warns, "config": cfg,
