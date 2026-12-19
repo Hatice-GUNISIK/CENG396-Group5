@@ -21,6 +21,7 @@ import core
 import make_examples
 import mock_records
 import publish
+import run_live_demo
 import sources
 import synthetic as syn
 import track
@@ -1814,6 +1815,62 @@ class Examples(unittest.TestCase):
         for name in make_examples.FILES:
             if name != make_examples.LIVE:
                 self.assertFalse(any("capture_unix_ms" in s for s in self.lines(name)), name)
+
+
+class LiveDemo(unittest.TestCase):
+    """run_live_demo.py: Module 4 in live mode and Module 3 on a video played as if live, one command."""
+
+    def setUp(self):
+        old = os.getcwd()
+        d = tempfile.TemporaryDirectory()
+        os.chdir(d.name)
+        self.addCleanup(d.cleanup)
+        self.addCleanup(os.chdir, old)
+
+    def demo(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = run_live_demo.main(list(argv))
+        return code, out.getvalue()
+
+    def test_module_4_reads_every_record(self):
+        if not (run_live_demo.M4_DIR / "app" / "__main__.py").is_file():
+            self.skipTest("Module 4 code is not next to this folder")
+        quiet(syn.main)
+        code, text = self.demo("synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                               "--m3-port", str(free_port()), "--dashboard-port", str(free_port()),
+                               "--trial-id", "demo", "--stop-when-done")
+        self.assertEqual(code, 0, text[-4000:])
+        lines = Path("trials/demo/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertGreater(len(lines), 100)
+        self.assertTrue(all("capture_unix_ms" in s for s in lines))
+        status = json.loads(Path("trials/demo/m4_status.json").read_text(encoding="utf-8"))
+        m3 = [p for p in status["producers"] if p["key"] == "m3"]
+        self.assertEqual(len(m3), 1)
+        self.assertEqual((status["source_mode"], m3[0]["contract"], m3[0]["lines"], status["rejections"]),
+                         ("live", "ready", len(lines), []))
+        summary = json.loads(Path("trials/demo/summary.json").read_text(encoding="utf-8"))
+        self.assertEqual((summary["publish"]["sent"], summary["publish"]["dropped"]), (len(lines), 0))
+        for want in ("[M3]", "[M4]", "http://127.0.0.1:", f"Module 4 received {len(lines)} of {len(lines)}"):
+            self.assertIn(want, text)
+
+    def test_stops_before_starting_anything_when_it_cannot_run(self):
+        quiet(syn.main)
+        busy = socket.socket()
+        self.addCleanup(busy.close)
+        busy.bind(("127.0.0.1", 0))
+        busy.listen(1)
+        port = str(busy.getsockname()[1])
+        for argv, why in [(["synthetic.mp4", "--m3-port", port], "busy"),
+                          (["synthetic.mp4", "--dashboard-port", port], "busy"),
+                          (["synthetic.mp4", "--m4-dir", "nowhere"], "Module 4"),
+                          (["missing.mp4"], "missing.mp4"),
+                          (["synthetic.mp4", "--m3-port", "5003", "--dashboard-port", "5003"], "different")]:
+            with self.subTest(argv):
+                code, text = self.demo(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn(why, text)
+        self.assertFalse(Path("trials").exists())
 
 
 class Portability(unittest.TestCase):
