@@ -36,6 +36,8 @@ def process(video, trial_id, args):
     """Track one video, then plot it. Returns the trial folder, or None if it failed."""
     argv = [str(video), "--ref-mm", str(args.ref_mm), "--zero-at", str(args.zero_at),
             "--no-window", "--out", args.out, "--trial-id", trial_id]
+    if args.config:
+        argv += ["--config", args.config]
     if not args.no_video:
         argv.append("--save-video")
     try:
@@ -59,7 +61,9 @@ def main(argv=None):
                    help="distance between reference marker centres (default 299)")
     p.add_argument("--zero-at", type=float, default=1.0, help="take zero from this video time, s (default 1)")
     p.add_argument("--out", default="trials", help="output folder (default trials)")
-    p.add_argument("--stamp", default=None, help="suffix for the trial folders (default: date-time)")
+    p.add_argument("--stamp", default=None,
+                   help='suffix for the trial folders (default: date-time; "" for none)')
+    p.add_argument("--config", help="config file (default: config.json next to track.py)")
     p.add_argument("--no-video", action="store_true", help="skip the annotated video (faster)")
     args = p.parse_args(argv)
 
@@ -67,14 +71,14 @@ def main(argv=None):
     if not videos:
         print("No videos found. Give a path: python batch.py path/to/IMG_1234.MOV")
         return 1
-    stamp = args.stamp or datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") if args.stamp is None else args.stamp
     done, failed = [], 0
     for v in videos:
         if not v.is_file():
             print(f"Skipped (not found): {v}")
             failed += 1
             continue
-        trial_id = f"{v.stem}_{stamp}"
+        trial_id = f"{v.stem}_{stamp}" if stamp else v.stem
         print(f"\n=== {v}  ->  {Path(args.out) / trial_id}")
         trial = process(v, trial_id, args)
         if trial is None:

@@ -17,6 +17,7 @@ import synthetic as syn
 import track
 
 HERE = Path(__file__).parent
+STILL_NOISE_MM = 0.01      # still position noise in the test videos (results/Durgun_Module3)
 
 
 class Base(unittest.TestCase):
@@ -202,8 +203,8 @@ class Acceleration(unittest.TestCase):
         self.cfg = core.load_config(HERE / "config.json")
         self.fps, self.h = 30.0, self.cfg["accel_half_window_s"]
 
-    def run_stream(self, t_s, x):
-        s = core.AccelStream(self.cfg, ["A"])
+    def run_stream(self, t_s, x, cfg=None):
+        s = core.AccelStream(cfg or self.cfg, ["A"])
         got = []
         for ti, xi in zip(t_s, x):
             got += s.push(ti * 1000, {"A": xi})
@@ -212,10 +213,12 @@ class Acceleration(unittest.TestCase):
         return [v["A"] for _, v in got]
 
     def test_sine_with_noise(self):
+        # Position noise as measured while still in the test videos (Durgun_Module3: at most
+        # 0.011 mm per target). A short window passes noise through more than a long one.
         rng = np.random.default_rng(1)
         t = np.arange(0, 6, 1 / self.fps)
         for amp, f, tol in ((10, 1.0, 0.04), (5, 2.0, 0.10)):
-            x = amp * np.sin(2 * np.pi * f * t) + rng.normal(0, 0.05, t.size)
+            x = amp * np.sin(2 * np.pi * f * t) + rng.normal(0, STILL_NOISE_MM, t.size)
             true = -amp * (2 * np.pi * f) ** 2 * np.sin(2 * np.pi * f * t) / 1000
             out = self.run_stream(t, x)
             errs = [abs(o["ax_m_s2"] - tr) for o, tr in zip(out, true) if o["accel_valid"]]
@@ -262,9 +265,17 @@ class Acceleration(unittest.TestCase):
         self.assertLess(max(errs), 0.02)
 
     def test_response_numbers(self):
-        r = core.accel_response(self.cfg, 30, {"A": 0.03})
-        self.assertGreater(r["gain_at_hz"]["2"], 0.9)
-        self.assertLess(r["noise_m_s2"]["A"], 0.01)
+        """The window in config.json: 7 frames at 30 fps, 13 at 60 fps, and the share of the true
+        amplitude kept at each frequency (the crank runs up to about 5 Hz)."""
+        want = {30: (7, {"1": 1.0, "2": 0.997, "3": 0.984, "4": 0.954, "5": 0.898}),
+                60: (13, {"1": 1.0, "2": 0.996, "3": 0.983, "4": 0.949, "5": 0.888})}
+        for fps, (frames, gains) in want.items():
+            r = core.accel_response(self.cfg, fps, {"A": STILL_NOISE_MM})
+            self.assertEqual(r["frames_in_window"], frames, fps)
+            self.assertEqual(sorted(r["gain_at_hz"], key=float), ["0.5", "1", "2", "3", "4", "5"])
+            for f, g in gains.items():
+                self.assertAlmostEqual(r["gain_at_hz"][f], g, delta=0.005, msg=f"{fps} fps, {f} Hz")
+            self.assertLess(r["noise_m_s2"]["A"], 0.01, fps)
 
     def test_response_counts_the_frames_the_stream_uses(self):
         for fps in (24, 30, 60):
@@ -273,6 +284,99 @@ class Acceleration(unittest.TestCase):
                 t = np.arange(120) * 1000 / fps / 1000       # as the stream sees them
                 used = int(np.sum(np.abs(t - t[60]) <= h + 1e-6))
                 self.assertEqual(core.accel_response(cfg, fps)["frames_in_window"], used, (fps, h))
+
+    def test_window_keeps_its_frames_with_jittery_timestamps(self):
+        """Live timestamps wander by a few ms. The window edge must not sit on a frame, or a frame
+        drops out and at 30 fps the fit has too few points and gives no acceleration."""
+        rng = np.random.default_rng(2)
+        for fps in (30, 60):
+            t = np.arange(0, 6, 1 / fps) + rng.uniform(-0.004, 0.004, int(6 * fps))
+            out = self.run_stream(t, 9 * np.sin(2 * np.pi * 2 * t))
+            inner = [o for o, ti in zip(out, t) if self.h + 0.01 < ti < t[-1] - self.h - 0.01]
+            self.assertTrue(all(o["accel_valid"] for o in inner), (fps, {o["accel_reason"] for o in inner}))
+        self.assertEqual(core.accel_window_warnings(self.cfg, 30), [])
+        self.assertEqual(core.accel_window_warnings(self.cfg, 60), [])
+
+    def test_window_warnings(self):
+        on_edge = core.accel_window_warnings(dict(self.cfg, accel_half_window_s=0.1), 30)
+        self.assertEqual(len(on_edge), 1)
+        self.assertIn("edge", on_edge[0])
+        too_short = core.accel_window_warnings(dict(self.cfg, accel_half_window_s=0.05), 30)
+        self.assertTrue(any("no acceleration" in w for w in too_short), too_short)
+
+    def test_3hz_crank_sine(self):
+        """A +-9 mm crank at 3 Hz (3.2 m/s2 peak) with still-video noise: true acceleration within
+        0.2 m/s2. The earlier +-0.2 s window kept only 79 % at 3 Hz and fails this."""
+        rng = np.random.default_rng(3)
+        w = 2 * np.pi * 3
+
+        def worst(fps, cfg=None):
+            t = np.arange(0, 5, 1 / fps)
+            out = self.run_stream(t, 9 * np.sin(w * t) + rng.normal(0, STILL_NOISE_MM, t.size), cfg)
+            errs = [abs(o["ax_m_s2"] + 9 * w * w * np.sin(w * ti) / 1000)
+                    for o, ti in zip(out, t) if o["accel_valid"]]
+            self.assertGreater(len(errs), t.size * 0.9)
+            return max(errs)
+
+        for fps in (30, 60):
+            self.assertLess(worst(fps), 0.2, fps)
+        self.assertGreater(worst(30, dict(self.cfg, accel_half_window_s=0.2)), 0.5)
+
+
+class Frequency(unittest.TestCase):
+    def setUp(self):
+        self.cfg = core.load_config(HERE / "config.json")
+        self.rng = np.random.default_rng(4)
+
+    def sine(self, fps, f, seconds, amp=6.0):
+        t = np.arange(0, seconds, 1 / fps)
+        return t * 1000, list(amp * np.sin(2 * np.pi * f * t + 0.3) + 2
+                              + self.rng.normal(0, STILL_NOISE_MM, t.size))
+
+    def test_dominant_frequency_of_a_sine(self):
+        for fps, f, seconds in ((30, 1.0, 12), (30, 2.7, 12), (60, 3.0, 8), (30, 4.6, 8), (30, 2.0, 2.5)):
+            t, x = self.sine(fps, f, seconds)
+            r = core.dominant_frequency(t, x)
+            self.assertEqual(r["reason"], "ok")
+            self.assertAlmostEqual(r["hz"], f, delta=0.05, msg=(fps, f, seconds))
+            self.assertAlmostEqual(r["amplitude_mm"], 6.0, delta=0.6, msg=(fps, f, seconds))
+
+    def test_uses_the_longest_valid_stretch(self):
+        t1, x1 = self.sine(30, 2.0, 8)
+        t2, x2 = self.sine(30, 3.0, 3)
+        t = np.concatenate([t1, t1[-1] + 1000 / 30 + t2])
+        x = x1 + x2
+        x[len(x1)] = None                       # the 3 Hz part starts after one invalid frame
+        x[5] = None                             # and the 2 Hz part loses a frame near its start
+        r = core.dominant_frequency(t, x)
+        self.assertAlmostEqual(r["hz"], 2.0, delta=0.05)
+        self.assertAlmostEqual(r["segment_s"], (t[len(x1) - 1] - t[6]) / 1000, delta=1e-6)
+
+    def test_no_frequency_without_a_usable_motion(self):
+        t = np.arange(0, 10, 1 / 30) * 1000
+        still = list(self.rng.normal(0, STILL_NOISE_MM, t.size))
+        cases = {"no_motion": (t, still),
+                 "too_short": self.sine(30, 2.0, 1.5),
+                 "no_valid_data": (t, [None] * t.size)}
+        for reason, (tt, xx) in cases.items():
+            r = core.dominant_frequency(tt, xx)
+            self.assertEqual(r["reason"], reason)
+            self.assertIsNone(r["hz"], reason)
+            self.assertIsNone(r["amplitude_mm"], reason)
+
+    def test_gain_warning(self):
+        old = dict(self.cfg, accel_half_window_s=0.2)
+        info, warning = core.motion_check("BASE", *self.sine(30, 5.0, 10), old, 30)
+        self.assertAlmostEqual(info["accel_gain"], 0.219, delta=0.01)
+        self.assertIn("BASE", warning)
+        self.assertIn("too low", warning)
+        info, warning = core.motion_check("BASE", *self.sine(30, 2.0, 10), self.cfg, 30)
+        self.assertGreater(info["accel_gain"], 0.9)
+        self.assertIsNone(warning)
+        t = np.arange(0, 10, 1 / 30) * 1000
+        info, warning = core.motion_check("BASE", t, [0.0] * t.size, self.cfg, 30)
+        self.assertIsNone(info["accel_gain"])
+        self.assertIsNone(warning)
 
 
 class EndToEnd(unittest.TestCase):
@@ -292,6 +396,7 @@ class EndToEnd(unittest.TestCase):
                 with open("trials/t/measurements.csv", newline="", encoding="utf-8") as f:
                     rows = list(csv.DictReader(f))
                 events = [json.loads(s) for s in Path("trials/t/events.jsonl").read_text(encoding="utf-8").splitlines()]
+                summary = json.loads(Path("trials/t/summary.json").read_text(encoding="utf-8"))
             finally:
                 os.chdir(old)
         self.assertEqual(len(recs), int((syn.STILL_S + syn.MOVE_S) * syn.FPS) - 30)
@@ -313,8 +418,8 @@ class EndToEnd(unittest.TestCase):
         worst_a, checked, h = 0, 0, core.load_config(HERE / "config.json")["accel_half_window_s"]
         for r, row in zip(recs, rows):
             t = r["video_frame"] / syn.FPS
-            k = round(h * syn.FPS)          # frames on each side inside the window
-            near = lambda name: any(syn.hidden(name, t + d / syn.FPS) for d in range(-k, k + 1))
+            k = int(h * syn.FPS + 1e-6)     # frames on each side inside the window
+            near = lambda name: any(syn.hidden(name, (r["video_frame"] + d) / syn.FPS) for d in range(-k, k + 1))
             for m in r["markers"]:
                 if not m["valid"]:
                     self.assertIsNone(m["ax_m_s2"])
@@ -327,6 +432,15 @@ class EndToEnd(unittest.TestCase):
                     checked += 1
         self.assertGreater(checked, 300)
         self.assertLess(worst_a, 0.1, "true peak is 0.5 m/s2 for BASE")
+        self.assertEqual(summary["warnings"], [])
+        for n in syn.AMP:
+            d = summary["targets"][n]["dominant_frequency"]
+            self.assertEqual(d["reason"], "ok", n)
+            self.assertGreater(d["accel_gain"], 0.99, n)
+            if n == "FLOOR_3":   # hidden from 3.5 s: its longest stretch is mostly the still start
+                self.assertAlmostEqual(d["segment_s"], syn.HIDE[n][0] - 1 - 1 / syn.FPS, delta=0.05)
+            else:                # 0.8 Hz, though the stretch also holds the still start and the ramp
+                self.assertAlmostEqual(d["hz"], 0.8, delta=0.25, msg=n)
         self.assertEqual([(e["type"], e["id"]) for e in events],
                          [("marker_lost", 23), ("marker_recovered", 23),
                           ("marker_lost", 1), ("marker_recovered", 1)])
@@ -342,7 +456,7 @@ def close_enough(test, got, want, path="summary"):
     slightly differently on other platforms (positions differ by up to ~0.006 mm), so floats get
     0.01 mm / 0.001 m/s2."""
     if isinstance(want, dict):
-        test.assertEqual(sorted(got), sorted(want), path)
+        test.assertEqual(sorted(k for k in got if k in want), sorted(want), path)
         for k in want:
             close_enough(test, got[k], want[k], f"{path}.{k}")
     elif isinstance(want, float):
@@ -402,13 +516,19 @@ class Batch(unittest.TestCase):
                 os.chdir(old)
 
     def test_real_video_matches_saved_result(self):
+        """Every value in results/ is reproduced with the settings it was made with."""
         name = "Durgun_Module3"
+        saved = HERE / "results" / name
         with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d) / "config.json"
+            meta = json.loads((saved / "metadata.json").read_text(encoding="utf-8"))
+            cfg.write_text(json.dumps(meta["config"]), encoding="utf-8")
             code = quiet(batch.main, [str(HERE / "videos" / f"{name}.MOV"), "--ref-mm", "299",
-                                      "--zero-at", "1", "--out", d, "--stamp", "x", "--no-video"])
+                                      "--zero-at", "1", "--out", d, "--stamp", "", "--no-video",
+                                      "--config", str(cfg)])
             self.assertEqual(code, 0)
-            got = json.loads((Path(d) / f"{name}_x" / "summary.json").read_text(encoding="utf-8"))
-        want = json.loads((HERE / "results" / name / "summary.json").read_text(encoding="utf-8"))
+            got = json.loads((Path(d) / name / "summary.json").read_text(encoding="utf-8"))
+        want = json.loads((saved / "summary.json").read_text(encoding="utf-8"))
         close_enough(self, got, want)
 
 
