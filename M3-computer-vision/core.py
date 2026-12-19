@@ -579,6 +579,65 @@ def build_record(cfg, *, trial_id, frame_id, video_frame, source_t_ms, t0_ms, ti
             "markers": out, "events": list(events)}
 
 
+def make_mock_records(cfg, trial_id, duration_s, fps, amplitudes_mm, freq_hz, losses=()):  # F15
+    """Records with a known answer, for Module 4 and the transport, with no camera or video.
+
+    Each target moves as x = A sin(2 pi f t) mm, so its true acceleration is
+    -A (2 pi f)^2 sin(2 pi f t) / 1000 m/s2 (and velocity A 2 pi f cos(2 pi f t) mm/s).
+    losses: (marker_name, start_s, end_s); the marker is unusable for start_s <= t < end_s.
+    A lost target is null ("missing"); a lost reference makes every target null
+    ("reference_lost"). As in a real trial, acceleration is null ("edge") within
+    accel_half_window_s of either end and ("gap_in_window") wherever its window holds a lost
+    position, and one marker_lost / marker_recovered event comes from the same LossTracker.
+    The source is "cv_mock". Records go through build_record like the camera's.
+    """
+    names = {**cfg["references"], **cfg["targets"]}
+    if set(amplitudes_mm) != set(cfg["targets"]) or not all(_is_number(a) for a in amplitudes_mm.values()):
+        raise SetupError(f"Give a finite amplitude in mm for each target: {list(cfg['targets'])}.")
+    if not all(_is_number(v) and v > 0 for v in (duration_s, fps, freq_hz)):
+        raise SetupError("Duration, frame rate and frequency must be positive.")
+    for name, start, end in losses:
+        if name not in names:
+            raise SetupError(f"Unknown marker {name!r} in a loss window; use one of {list(names)}.")
+        if not (_is_number(start) and _is_number(end) and start < end):
+            raise SetupError(f"Loss window for {name} must have start < end (seconds).")
+
+    t = np.arange(int(round(duration_s * fps))) / fps
+    usable = {i: np.ones(t.size, bool) for i in names.values()}
+    for name, start, end in losses:
+        usable[names[name]] &= ~((t >= start - 1e-9) & (t < end - 1e-9))
+    refs_ok = np.logical_and.reduce([usable[i] for i in cfg["references"].values()])
+    valid = {n: usable[i] & refs_ok for n, i in cfg["targets"].items()}
+    w, h, eps = 2 * math.pi * freq_hz, cfg["accel_half_window_s"], 1e-6
+    tracker = LossTracker(cfg)
+
+    for k, tc in enumerate(t):
+        window = np.abs(t - tc) <= h + eps
+        edge = t[0] > tc - h + eps or t[-1] < tc + h - eps
+        markers = []
+        for n, i in cfg["targets"].items():
+            a = amplitudes_mm[n]
+            if valid[n][k]:
+                m = {"name": n, "id": i, "x_mm": a * math.sin(w * tc), "valid": True,
+                     "confidence": 1.0, "reason": "ok"}
+            else:
+                m = {"name": n, "id": i, "x_mm": None, "valid": False, "confidence": 0.0,
+                     "reason": "missing" if refs_ok[k] else "reference_lost"}
+            r = ("edge" if edge else "gap_in_window" if not valid[n][window].all() else
+                 "too_few_points" if window.sum() < cfg["accel_poly_order"] + 3 else "ok")
+            if r == "ok":
+                m.update(vx_mm_s=a * w * math.cos(w * tc), ax_m_s2=-a * w * w * math.sin(w * tc) / 1000,
+                         accel_valid=True, accel_reason="ok")
+            else:
+                m.update(vx_mm_s=None, ax_m_s2=None, accel_valid=False, accel_reason=r)
+            markers.append(m)
+        t_ms = float(tc * 1000)
+        det = {i: {"usable": bool(usable[i][k])} for i in names.values()}
+        yield build_record(cfg, trial_id=trial_id, frame_id=k, video_frame=k, source_t_ms=t_ms, t0_ms=0.0,
+                           timing_basis="declared_constant_fps", markers=markers,
+                           events=tracker.update(det, k, t_ms), source="cv_mock")
+
+
 class LossTracker:  # F13
     """One marker_lost event after N bad frames in a row; one marker_recovered on return."""
 

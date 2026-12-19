@@ -15,6 +15,7 @@ import numpy as np
 
 import batch
 import core
+import mock_records
 import synthetic as syn
 import track
 
@@ -554,6 +555,98 @@ class Record(unittest.TestCase):
         self.assertEqual(spy.call_count, len(lines))
 
 
+class MockRecords(unittest.TestCase):
+    FPS, F, H = 30.0, 2.0, 0.11
+
+    def setUp(self):
+        self.cfg = core.load_config(HERE / "config.json")
+        self.amp = {"BASE": 9.0, "FLOOR_1": 12.0, "FLOOR_2": 15.0, "FLOOR_3": 18.0}
+
+    def make(self, losses=(), duration_s=4.0):
+        return list(core.make_mock_records(self.cfg, "mock", duration_s, self.FPS, self.amp, self.F, losses))
+
+    def by_name(self, rec):
+        return {m["name"]: m for m in rec["markers"]}
+
+    def test_known_sine_and_acceleration(self):
+        recs = self.make()
+        self.assertEqual(len(recs), int(4.0 * self.FPS))
+        w = 2 * np.pi * self.F
+        checked = 0
+        for r in recs:
+            self.assertEqual((r["source"], r["status"], r["events"]), ("cv_mock", "ok", []))
+            t = r["t_ms"] / 1000
+            self.assertAlmostEqual(t, r["frame_id"] / self.FPS)
+            for n, m in self.by_name(r).items():
+                self.assertAlmostEqual(m["x_mm"], self.amp[n] * np.sin(w * t), places=9)
+                edge = t < self.H - 1e-9 or t > recs[-1]["t_ms"] / 1000 - self.H + 1e-9
+                if edge:
+                    self.assertEqual((m["ax_m_s2"], m["accel_reason"]), (None, "edge"))
+                else:
+                    self.assertAlmostEqual(m["ax_m_s2"], -self.amp[n] * w * w * np.sin(w * t) / 1000, places=9)
+                    self.assertAlmostEqual(m["vx_mm_s"], self.amp[n] * w * np.cos(w * t), places=9)
+                    checked += 1
+        self.assertGreater(checked, 300)
+
+    def test_target_loss_window(self):
+        recs = self.make(losses=[("FLOOR_3", 1.0, 1.5)])
+        lost = [r for r in recs if 1.0 <= r["t_ms"] / 1000 < 1.5]
+        self.assertEqual(len(lost), 15)
+        for r in lost:
+            m = self.by_name(r)
+            self.assertEqual((m["FLOOR_3"]["x_mm"], m["FLOOR_3"]["valid"], m["FLOOR_3"]["reason"]),
+                             (None, False, "missing"))
+            self.assertEqual((m["FLOOR_3"]["confidence"], r["status"]), (0.0, "degraded"))
+            self.assertTrue(m["BASE"]["valid"])
+        events = [(r["frame_id"], e["type"], e["id"]) for r in recs for e in r["events"]]
+        first = lost[0]["frame_id"]
+        self.assertEqual(events, [(first + 2, "marker_lost", 23), (first + 15, "marker_recovered", 23)],
+                         "one loss event, at the third lost frame")
+        for r in recs:
+            t, m = r["t_ms"] / 1000, self.by_name(r)
+            if 1.0 - self.H - 1e-9 <= t < 1.5 + self.H - 1 / self.FPS + 1e-9:
+                self.assertIsNone(m["FLOOR_3"]["ax_m_s2"], t)
+                if m["FLOOR_3"]["accel_reason"] != "edge":
+                    self.assertEqual(m["FLOOR_3"]["accel_reason"], "gap_in_window")
+        self.assertTrue(all(self.by_name(r)["BASE"]["accel_valid"] for r in lost), "other targets keep theirs")
+
+    def test_reference_loss_invalidates_everything(self):
+        recs = self.make(losses=[("REF_RIGHT", 2.0, 2.2)])
+        lost = [r for r in recs if 2.0 <= r["t_ms"] / 1000 < 2.2]
+        self.assertTrue(lost)
+        for r in lost:
+            self.assertEqual(r["status"], "reference_lost")
+            for m in r["markers"]:
+                self.assertEqual((m["x_mm"], m["reason"], m["ax_m_s2"]), (None, "reference_lost", None))
+        events = [(e["type"], e["id"]) for r in recs for e in r["events"]]
+        self.assertEqual(events, [("marker_lost", 1), ("marker_recovered", 1)])
+
+    def test_bad_settings(self):
+        for what, kw in {"unknown marker": {"losses": [("FLOOR_9", 1, 2)]},
+                         "empty window": {"losses": [("BASE", 2, 1)]}}.items():
+            with self.subTest(what), self.assertRaises(core.SetupError):
+                self.make(**kw)
+        with self.assertRaises(core.SetupError):
+            list(core.make_mock_records(self.cfg, "m", 1, 30, {"BASE": 1}, 2))   # every target needs one
+        with self.assertRaises(core.SetupError):
+            list(core.make_mock_records(self.cfg, "m", 1, 0, self.amp, 2))
+
+    def test_command_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            argv = ["--out", d, "--trial-id", "m", "--duration", "3", "--freq", "1.5",
+                    "--amp", "BASE=5", "--lose", "FLOOR_3:1:1.4", "--lose", "REF_LEFT:2:2.2"]
+            self.assertEqual(quiet(mock_records.main, argv), 0)
+            path = Path(d) / "m" / "measurements.jsonl"
+            recs = [json.loads(s) for s in path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(quiet(mock_records.main, argv), 1, "must not overwrite")
+            self.assertEqual(quiet(mock_records.main, ["--out", d, "--lose", "FLOOR_3:x"]), 2, "argparse error")
+        self.assertEqual(len(recs), 90)
+        self.assertEqual({r["trial_id"] for r in recs}, {"m"})
+        self.assertAlmostEqual(max(abs(self.by_name(r)["BASE"]["x_mm"]) for r in recs if r["status"] == "ok"),
+                               5.0, delta=0.05)
+        self.assertIn("reference_lost", {r["status"] for r in recs})
+
+
 class ModuleFourContract(unittest.TestCase):
     """Records go through Module 4's own reader (M4-digital-twin/app/adapters/cv.py) without rejection."""
 
@@ -580,6 +673,12 @@ class ModuleFourContract(unittest.TestCase):
                     self.assertEqual((got[m["name"]].valid, got[m["name"]].value), (m["valid"], m["x_mm"]))
                 kinds = [e.kind for e in raw.events if e.kind != "source_state"]
                 self.assertEqual(kinds, [e["type"] for e in r["events"]])
+
+    def test_mock_records(self):
+        cfg = core.load_config(HERE / "config.json")
+        amp = {n: 10.0 for n in cfg["targets"]}
+        self.check(list(core.make_mock_records(cfg, "mock", 3, 30, amp, 2,
+                                               [("FLOOR_1", 0.5, 1), ("REF_LEFT", 2, 2.3)])))
 
     def test_track_records(self):
         old = os.getcwd()
