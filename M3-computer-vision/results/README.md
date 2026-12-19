@@ -56,9 +56,30 @@ Red ticks under a line are frames where the value is `null`, not 0.
 ![Still](Durgun_Module3/plot.png)
 
 ### Known motion: `Bilinen_Hareket_Module3`
-Each push shows as a short burst: speeding up, small hand corrections, then braking. The upper floors show
-larger pulses than BASE because the card turned a little (about 1.3°) while it was pushed by hand.
+Each push shows as a short burst: speeding up, small hand corrections, then braking. The four targets are on
+one card, yet the peaks rise up the card (0.87 / 1.11 / 1.41 / 1.91 m/s²) because the card turns while it is
+pushed by hand. `python compare.py rigid results/Bilinen_Hareket_Module3` checks this (`compare_report.json`,
+`compare_rigid.png`):
+
+| Pair | Apart (mm) | RMS difference (m/s²) | Peak difference (m/s²) | Correlation |
+|---|---|---|---|---|
+| BASE – FLOOR_1 | 72 | 0.056 | 0.46 | 0.89 |
+| FLOOR_1 – FLOOR_2 | 71 | 0.066 | 0.46 | 0.95 |
+| FLOOR_2 – FLOOR_3 | 69 | 0.062 | 0.50 | 0.98 |
+| BASE – FLOOR_2 | 143 | 0.107 | 0.92 | 0.72 |
+| FLOOR_1 – FLOOR_3 | 141 | 0.125 | 0.96 | 0.87 |
+| BASE – FLOOR_3 | 213 | 0.158 | 1.42 | 0.59 |
+
+The difference grows with the distance between the targets (0.070 m/s² RMS per 100 mm, correlation 0.98),
+as turning predicts. The card turned between −2.0° and +2.0° (peak angular acceleration 6.7 rad/s²), and a
+rigid card's shift plus turning accounts for 99.5 % of the differences. What no rigid motion can make is
+0.0043 m/s² RMS over the 988 frames where all four targets have a value, 0.0076 m/s² RMS while the card
+moves (187 frames), peak 0.030 m/s²: about the still noise. This is a lower bound on the acceleration
+error: errors all targets share (scale, frame times, the window's gain) cancel here and still have to be
+checked with the crank or an accelerometer. The targets' heights were measured from the video's zero
+frames on Windows.
 ![Known motion](Bilinen_Hareket_Module3/plot.png)
+![Known motion, targets on one card](Bilinen_Hareket_Module3/compare_rigid.png)
 
 ### Reference loss: `Referans_Kaybi_Module3`
 ![Reference loss](Referans_Kaybi_Module3/plot.png)
@@ -73,7 +94,8 @@ Only the slowing down near the stops is measured; the fast swings themselves are
 ## Next checks
 
 - Tape a phone running an accelerometer app (e.g. phyphox) to the moving part and film it at the same time,
-  to compare the two accelerations.
+  to compare the two accelerations (`compare.py accel`).
+- Drive the base with the crank at a known frequency and pin hole (`compare.py sine`).
 - Compare with Module 2's IMUs (same field `ax_m_s2`, same unit). Pairs: BASE with BASE, the FLOOR_1 marker
   with STAGE (floor 1 is fixed to the stage), FLOOR_2 with FLOOR_2, FLOOR_3 with FLOOR_3.
 - Repeat the fast test at 60 fps with more light.

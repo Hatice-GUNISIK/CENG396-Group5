@@ -360,6 +360,63 @@ Acceleration needs the markers sharp **while they move**. At 3 Hz and ±9 mm the
 - **Before every session:** record 10–20 s with the real motion and run `check_video.py` on it (or
   `--camera N` for a live trial). Fix what it reports first.
 
+## Compare with a reference: crank, accelerometer, encoder, rigid card
+
+`compare.py` sets a trial's results against something known. Each mode writes its section into
+`trials/<id>/compare_report.json` (other sections are kept) and a plot `compare_<mode>.png`; `--out`
+puts them elsewhere. The arithmetic is in `comparison.py`. Invalid (`null`) values never enter a fit.
+
+    python compare.py sine     trials/<id> --crank-hz 2 --crank-mm 9
+    python compare.py accel    trials/<id> phyphox_export.csv            (or a Module 2 .ndjson)
+    python compare.py position trials/<id> encoder.csv
+    python compare.py rigid    trials/<id>
+
+- **sine** (crank): fits a sine to a target's position (`--target`, default BASE) over the longest
+  stretch of steady motion (or `--start`/`--end` in s), so the acceleration it must have is
+  A (2πf)². Reports that against a sine fitted to the camera's acceleration at the same frequency
+  (`ratio`, and `ratio_after_filter_gain` once the window's known gain at f is allowed for), the
+  phase error (acceleration should be opposite to position) and, with `--crank-hz`/`--crank-mm`,
+  the crank as set. This checks the second derivative and the window, not the scale: an error in
+  `--ref-mm` changes the position and the acceleration alike.
+- **accel**: a reference acceleration, either a phyphox CSV export (comma, semicolon or tab;
+  decimal comma accepted; column "Linear Acceleration x" if there is one, else "Acceleration x",
+  or name it with `--column`) or a Module 2 NDJSON capture (`--sensor`, default the target's name;
+  pairs: BASE–BASE, FLOOR_1–STAGE, FLOOR_2–FLOOR_2, FLOOR_3–FLOOR_3). The reference is first
+  smoothed with the camera's own window (`--no-smooth` to skip), so a noisy accelerometer does not
+  pull the gain down.
+- **position**: a reference position, a CSV with a time column (`t_s`, `t_ms`, or a header with
+  "time"; ms if the name says so) and `x_mm` (or `--column`), e.g. the Module 1 base encoder.
+
+For accel and position the reference is shifted in time by cross-correlation (search ±`--max-lag-s`,
+default 2 s, after `--ref-offset-s`), then: `lag_s` (the reference is that much later than the
+camera), `correlation`, `gain` (camera / reference, least squares), `rms_error` as they are and
+`rms_error_after_gain` with gain and offset fitted out, and a `clock_map_suggestion` in Module 4's
+form (`reference_t_ms = 1.0 × camera_t_ms + offset_ms`, uncertainty half a frame; the scale is not
+estimated). `--m3-time` picks the camera time: `t_ms` (from the zero), `source_t_ms` (time in the
+video, or since the camera opened) or `capture_unix_ms` (live trials). `--sign -1` flips a
+reference whose X points the other way; if the best match is clearly negative the report says so.
+**A repeating motion only fixes the shift to a whole period:** other shifts that match almost as well
+are listed in `other_matching_lags_s` with a warning. Record the start or stop of the motion (5 s
+still before and after) so there is only one answer.
+
+- **rigid**: with no accelerometer at all. When the targets are all on one rigid card (the test card
+  taped to the base), they must move alike, except that the card can turn a little. A card shifting
+  along X and turning a small angle θ moves a target at height Y by x = x_c + θY, so its
+  acceleration is a = a_c + αY. The mode gives each pair's RMS and peak difference and correlation,
+  how the difference grows with the distance between the pair, the card's turning angle and angular
+  acceleration, and what is left after a straight line in Y is fitted in every frame: the part no
+  rigid motion can make. That residual is a **lower bound** on the acceleration error: errors that
+  all targets share (scale, frame times, the window's gain) cancel in it, and need the crank or an
+  accelerometer to show. The targets' heights come from the trial's video (the frames the zero was
+  taken on; `--video` if it has moved, without lens correction) or from `--across-mm BASE=..,FLOOR_1=..`.
+
+`results/Bilinen_Hareket_Module3` (the four targets on one hand-pushed card; see `results/README.md`):
+the peaks rise up the card, 0.87 / 1.11 / 1.41 / 1.91 m/s² for BASE / FLOOR_1 / FLOOR_2 / FLOOR_3, and
+the RMS difference of a pair grows with their distance apart (0.056 m/s² at 72 mm, 0.158 m/s² at 213 mm).
+The card turned between −2.0° and +2.0° while pushed, and that turning accounts for 99.5 % of the
+differences. What is left is 0.0043 m/s² RMS (0.0076 m/s² while the card moves, peak 0.030 m/s²),
+close to the still noise. A demonstration with hand pushes, not a validation.
+
 ## Output: `trials/<trial_id>/`
 
 | File | Content |
@@ -373,6 +430,7 @@ Acceleration needs the markers sharp **while they move**. At 3 Hz and ±9 mm the
 | `m4_status.json` | only from `run_live_demo.py`: what Module 4 reported about the Module 3 stream |
 | `annotated.mp4` | only with `--save-video`; shows each target's acceleration and position |
 | `plot.png`, `plot_displacement.png` | after `python plot.py trials/<trial_id>` |
+| `compare_report.json`, `compare_<mode>.png` | after `python compare.py <mode> trials/<trial_id> ...` |
 
 `timing_basis`: `video_timestamps` (from the file), `declared_constant_fps` (`--assume-fps`, and mock
 records), `host_clock_fitted` (live, or a raw recording measured again with `--timestamps`: frame times
@@ -404,4 +462,4 @@ tests and with `--simulate-live`, not yet with the presentation camera (an iPhon
 camera itself skips without its frame counter showing it is not detected: in a simulation the acceleration
 in the frames around it was wrong by more than its peak, and for the next 6 s off by about 1.5 % at 30 fps
 (0.7 % at 60 fps) while the frame period settled. The camera's own frame timestamps, which would show such
-a skip, are recorded where the backend gives them, but not used.
+a skip, are recorded where the backend gives them, but not used. `compare.py` has been tried on computer-made references and the recorded videos only: the phyphox column names follow its export as documented, not a real export; the Module 1 encoder's file format is not agreed yet (a plain time + `x_mm` CSV is read); the clock map's scale (clock drift) is not estimated.
