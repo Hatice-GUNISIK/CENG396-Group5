@@ -1398,7 +1398,10 @@ class Sources(unittest.TestCase):
         self.assertEqual(frames[0].t_ms, 0.0, "host time counts from the first frame")
         steps = np.diff([f.t_ms for f in frames])
         self.assertTrue(all(s > 0 for s in steps), steps)
-        self.assertAlmostEqual(np.median(steps), 1000 / 60, delta=8, msg=steps)
+        # Stamped as the frames arrive, paced by the camera. A busy shared computer may wake late; the
+        # (fake) camera then hands over the next frame at once, so one step in four can be ~0 and
+        # there is no upper limit, but the frames still span at least three periods.
+        self.assertGreater(frames[-1].t_ms - frames[0].t_ms, 3 * 1000 / 60 - 2, steps)
         for f in frames:
             self.assertGreaterEqual(f.capture_unix_ms, before - 1)
             self.assertLessEqual(f.capture_unix_ms, after + 1)
@@ -1766,6 +1769,23 @@ class LiveTrack(unittest.TestCase):
         self.assertIn("1920x1080", out.getvalue())
 
 
+def same_numbers(test, got, want, path="record"):
+    """Equal, except that floats need only agree to 1e-9 (relative)."""
+    if isinstance(want, dict):
+        test.assertEqual(list(got), list(want), path)
+        for k in want:
+            same_numbers(test, got[k], want[k], f"{path}.{k}")
+    elif isinstance(want, list):
+        test.assertEqual(len(got), len(want), path)
+        for i, (g, w) in enumerate(zip(got, want)):
+            same_numbers(test, g, w, f"{path}[{i}]")
+    elif isinstance(want, float):
+        test.assertIsInstance(got, float, path)
+        test.assertAlmostEqual(got, want, delta=1e-9 * max(1.0, abs(want)), msg=path)
+    else:
+        test.assertEqual(got, want, path)
+
+
 class Examples(unittest.TestCase):
     """examples/: short runs in the current record format, for Module 4 (made by make_examples.py)."""
 
@@ -1780,7 +1800,9 @@ class Examples(unittest.TestCase):
                 self.assertEqual(self.lines(make_examples.file_example(video)), want)
 
     def test_mock_example_is_reproducible(self):
-        self.assertEqual(self.lines(make_examples.MOCK), make_examples.mock_lines())
+        # The same numbers up to the last bits: math.sin differs in its last digit between systems.
+        same_numbers(self, [json.loads(s) for s in self.lines(make_examples.MOCK)],
+                     [json.loads(s) for s in make_examples.mock_lines()])
 
     def test_every_record_follows_the_schema(self):
         cfg = core.load_config(HERE / "config.json")
