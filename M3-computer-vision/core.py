@@ -65,10 +65,12 @@ def make_detector(cfg):
     return cv2.aruco.ArucoDetector(dictionary, params)
 
 
-def detect(gray, detector, cfg):  # F08 + F09
+def detect(gray, detector, cfg, lens=None):  # F08 + F09 (+ the lens correction of F07)
     """Return {marker_id: {usable, reason, confidence, u, v, side, corners}} for EVERY expected ID.
 
     A marker that is not seen is still listed, with usable=False and reason "missing".
+    With a lens (lens.Lens), u, v, side and edges come from the corners corrected for lens
+    distortion; corners stays in camera-image pixels (for drawing and the sharpness check).
     """
     expected = set(cfg["references"].values()) | set(cfg["targets"].values())
     found = {}
@@ -87,8 +89,9 @@ def detect(gray, detector, cfg):  # F08 + F09
             d["reason"] = "ambiguous"
         elif hits:
             c = hits[0]
-            edges = np.linalg.norm(np.roll(c, -1, axis=0) - c, axis=1)
-            u, v = c.mean(axis=0)
+            ideal = c if lens is None else lens.undistort(c)
+            edges = np.linalg.norm(np.roll(ideal, -1, axis=0) - ideal, axis=1)
+            u, v = ideal.mean(axis=0)
             q = _confidence(gray, c, edges, cfg)
             d.update(u=float(u), v=float(v), side=float(edges.mean()), edges=edges, corners=c, confidence=q)
             if edges.min() >= cfg["min_side_px"] and q >= cfg["confidence_threshold"]:
