@@ -11,8 +11,10 @@ Every source yields Frame objects, so the measurement does not know where its im
 Live sources stamp each frame on the host clock as it is captured: t_ms is milliseconds since the
 first frame (time.perf_counter, monotonic, rounded to 0.001 ms) and capture_unix_ms is the wall-clock
 time of the same instant (the wall clock is read once, at the first frame, so later stamps do not
-jump if the system clock is adjusted). A separate thread captures. Frames wait for the measurement
-in a short queue; when the measurement falls behind, the oldest waiting frame is dropped and
+jump if the system clock is adjusted). A camera's own timestamp for the frame, if its backend gives
+one (CAP_PROP_POS_MSEC), is kept as device_t_ms; it is recorded, not yet used. The measurement turns
+the host stamps into steady frame times (core.FrameTimer). A separate thread captures. Frames wait
+for the measurement in a short queue; when the measurement falls behind, the oldest waiting frame is dropped and
 counted, as a real camera would lose it. With a RawRecorder every captured frame is also kept
 (raw.avi + raw_timestamps.csv), so a live trial can be measured again later:
     python track.py trials/<id>/raw.avi --timestamps trials/<id>/raw_timestamps.csv ...
@@ -29,13 +31,14 @@ from pathlib import Path
 
 import cv2
 
-from core import SetupError
+from core import SetupError, spread
 
 FRAME_QUEUE = 15      # live frames waiting for the measurement (0.5 s at 30 fps)
 RAW_QUEUE = 30        # frames waiting to be written to raw.avi (1 s at 30 fps)
 RAW_QUALITY = 95      # MJPEG quality of raw.avi: marker centres move by about 0.005 px (median)
 CAMERA_READ_FAILURES = 30    # failed reads in a row that mean the camera has stopped
-RAW_COLUMNS = ["raw_frame", "video_frame", "source_t_ms", "capture_unix_ms"]
+RAW_COLUMNS = ["raw_frame", "video_frame", "source_t_ms", "capture_unix_ms"]   # needed to read one back
+RAW_EXTRA = ["device_t_ms"]          # written too; a file without it (older trials) still reads
 
 BACKENDS = {"any": cv2.CAP_ANY, "avfoundation": cv2.CAP_AVFOUNDATION, "dshow": cv2.CAP_DSHOW,
             "msmf": cv2.CAP_MSMF, "v4l2": cv2.CAP_V4L2}
@@ -47,6 +50,7 @@ class Frame:
     t_ms: float               # source time (see the module docstring)
     image: object             # BGR image
     capture_unix_ms: float = None   # wall-clock capture time; None for a plain video file
+    device_t_ms: float = None       # the camera's own timestamp, if its backend gives one
 
 
 def default_backend(platform=None):
@@ -61,6 +65,15 @@ def open_capture(index, api):
 
 def _usable_fps(value):
     return float(value) if value and math.isfinite(value) and value > 0 else None
+
+
+def _device_time(value):
+    """A camera timestamp in ms, or None where the backend gives none (0, negative or not a number)."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(value, 3) if math.isfinite(value) and value > 0 else None
 
 
 class _Source:
@@ -168,6 +181,10 @@ class _HostClock:
         t = round((now - self.origin_ns) / 1e6, 3)
         return t, round(self.origin_unix_ms + t, 3)
 
+    def now_ms(self):
+        """Now, on the same scale as the stamps (None before the first frame)."""
+        return None if self.origin_ns is None else (time.perf_counter_ns() - self.origin_ns) / 1e6
+
 
 class _LiveSource(_Source):
     """A capture thread fills a short queue; iterating takes frames from it (see module docstring)."""
@@ -182,18 +199,30 @@ class _LiveSource(_Source):
         self.first_t = self.last_t = None
         self.done, self.error, self.thread = False, None, None
         self.stop_flag = threading.Event()
+        self.device_times = 0
+        self.device_steps, self.device_back, self.last_device = [], 0, None
 
     def _capture(self):
-        """Yield (video_frame, image) as frames arrive. Runs in the capture thread."""
+        """Yield (video_frame, image, device_t_ms or None) as frames arrive. Runs in the capture thread."""
         raise NotImplementedError
+
+    def _note_device_time(self, d):
+        if d is None:
+            return
+        self.device_times += 1
+        if self.last_device is not None:
+            self.device_steps.append(d - self.last_device)
+            self.device_back += d <= self.last_device
+        self.last_device = d
 
     def _run(self):
         try:
-            for video_frame, image in self._capture():
+            for video_frame, image, device in self._capture():
                 if self.stop_flag.is_set():
                     break
                 t, unix = self.clock.stamp()
-                frame = Frame(video_frame, t, image, unix)
+                self._note_device_time(device)
+                frame = Frame(video_frame, t, image, unix, device)
                 if self.raw:
                     self.raw.offer(frame)
                 with self.cond:
@@ -241,6 +270,9 @@ class _LiveSource(_Source):
             out = {"kind": self.kind, "frames_captured": self.captured, "frames_measured": self.delivered,
                    "frames_dropped": self.dropped,
                    "capture_fps": round((self.captured - 1) / span, 3) if span else None}
+            out["device_clock"] = None if not self.device_times else {
+                "frames_with_time": self.device_times, "steps_not_increasing": self.device_back,
+                "step_ms": spread(self.device_steps)}
         if self.raw:
             out["raw"] = self.raw.stats()
         return out
@@ -327,7 +359,7 @@ class CameraSource(_LiveSource):  # F05 live
                 time.sleep(0.01)
                 continue
             fails = 0
-            yield n, img
+            yield n, img, _device_time(self.cap.get(cv2.CAP_PROP_POS_MSEC))
             n += 1
 
     def info(self):
@@ -362,7 +394,7 @@ class LiveReplaySource(_LiveSource):
             wait = start + (f.t_ms - t0) / 1000 - time.perf_counter()
             if wait > 0:
                 time.sleep(wait)
-            yield f.video_frame, f.image
+            yield f.video_frame, f.image, None
 
     def info(self):
         return {**super().info(), "video": self.name, "video_fps": self.nominal_fps}
@@ -426,7 +458,7 @@ class RawRecorder:  # F18
         self.queue, self.cond, self.closed = collections.deque(), threading.Condition(), False
         self.csv_file = open(self.csv_path, "w", newline="", encoding="utf-8")
         self.csv = csv.writer(self.csv_file)
-        self.csv.writerow(RAW_COLUMNS)
+        self.csv.writerow(RAW_COLUMNS + RAW_EXTRA)
         self.thread = threading.Thread(target=self._run, name="m3-raw", daemon=True)
         self.thread.start()
 
@@ -467,8 +499,9 @@ class RawRecorder:  # F18
             size = (frame.image.shape[1], frame.image.shape[0])
             self.writer, self.writer_name = open_raw_writer(self.video_path, self.fps, size)
         self.writer.write(frame.image)
+        cell = lambda v: "" if v is None else f"{v:.3f}"
         self.csv.writerow([self.written, frame.video_frame, f"{frame.t_ms:.3f}",
-                           "" if frame.capture_unix_ms is None else f"{frame.capture_unix_ms:.3f}"])
+                           cell(frame.capture_unix_ms), cell(frame.device_t_ms)])
         self.written += 1
         if self.written % 30 == 0:
             self.csv_file.flush()

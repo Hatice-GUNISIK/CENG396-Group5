@@ -8,7 +8,11 @@ A live trial also keeps its raw frames (raw.avi + raw_timestamps.csv, unless --n
 measured again later: track.py trials/<id>/raw.avi --timestamps trials/<id>/raw_timestamps.csv ...
 
 Acceleration is calculated from the tracked displacement, so each record is written about
-accel_half_window_s (0.11 s) after its frame.
+accel_half_window_s (0.11 s) after its frame. A live source's frames are timed by their frame
+number at the camera's steady rate, fitted to the host clock (timing_basis "host_clock_fitted"),
+not by the moment each one reached the computer; raw_timestamps.csv keeps those moments.
+summary.json > timing gives the processing rate, the frame period, how late frames were stamped
+and, live, the delay from capture to record.
 
 With --publish HOST:PORT every record is also sent to Module 4 over TCP (NDJSON, see publish.py).
 
@@ -201,10 +205,10 @@ class TrialLog:  # F16, F17, F20
             f.flush()
         self.count += 1
 
-    def close(self, reason, publish_stats=None, source_stats=None):
+    def close(self, reason, publish_stats=None, source_stats=None, timing=None, warnings=()):
         for f in (self.jsonl, self.events, self.csv_file):
             f.close()
-        warnings = []
+        warnings = list(warnings)
         for n, s in self.stats.items():
             if s["accel"]["valid"]:
                 s["accel"]["rms_m_s2"] = math.sqrt(self.sumsq[n] / s["accel"]["valid"])
@@ -215,6 +219,8 @@ class TrialLog:  # F16, F17, F20
                    "warnings": warnings}
         if source_stats is not None:
             summary["source"] = source_stats
+        if timing is not None:
+            summary["timing"] = timing
         if publish_stats is not None:
             summary["publish"] = publish_stats
         self.write_json("summary.json", summary)
@@ -283,9 +289,13 @@ def run(args):  # F21
     detector = core.make_detector(cfg)
     source = open_source(args)
     timing, fps, live = source.timing_basis, source.nominal_fps, source.live
+    timer = core.FrameTimer(fps) if timing == "host_clock" else None    # live, or a live trial again
+    if timer:
+        timing = "host_clock_fitted"
     state, capture, zero, log, writer, server, folder = "waiting", None, None, None, None, None, None
     losses, notice, reason, paused = core.LossTracker(cfg), "", None, False
-    accel, pending = core.AccelStream(cfg, cfg["targets"]), collections.deque()
+    accel, pending = core.AccelStream(cfg, cfg["targets"], fps), collections.deque()
+    number, taken, latency = None, [], {"queue": [], "detection": [], "record": []}
     warned_drops, warned_at = 0, -math.inf
     win = "Strata Module 3"
 
@@ -308,6 +318,8 @@ def run(args):  # F21
                 m.update(acc[m["name"]])
             log.append(p["idx"], p["t"], timing, p["results"], p["status"],
                        lambda fid, ms, det=p["det"]: losses.update(det, fid, ms))
+            if live:       # capture (host stamp) -> record written and handed to the TCP sender
+                latency["record"].append(source.clock.now_ms() - p["stamp"])
             if args.save_video:
                 save_frame(draw(p["img"], p["det"], cfg, p["results"], p["message"], p["t"]))
 
@@ -324,7 +336,14 @@ def run(args):  # F21
             if folder:
                 print(f"Raw frames are kept in {folder}")
         for frame in source:
-            idx, t, img = frame.video_frame, frame.t_ms, frame.image
+            taken.append(time.perf_counter())
+            if live:
+                latency["queue"].append(source.clock.now_ms() - frame.t_ms)
+            idx, img = frame.video_frame, frame.image
+            if timer:      # steady time from the frame number; the frame number shows dropped frames
+                number, t = frame.video_frame, timer.add(frame.video_frame, frame.t_ms)
+            else:
+                number, t = core.file_frame_number(frame.t_ms, fps, number), frame.t_ms
             det = core.detect(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), detector, cfg)
             results = None
             if state == "waiting" and args.zero_at is not None and t >= args.zero_at * 1000:
@@ -335,8 +354,11 @@ def run(args):  # F21
                 results, status = core.displacements(det, zero, cfg)
                 message = f"MEASURING ({status})"
                 pending.append({"idx": idx, "t": t, "results": results, "status": status, "det": det,
-                                "img": img if args.save_video else None, "message": message})
-                release(accel.push(t, {m["name"]: m["x_mm"] for m in results}))
+                                "img": img if args.save_video else None, "message": message,
+                                "stamp": frame.t_ms})
+                if live:
+                    latency["detection"].append(source.clock.now_ms() - frame.t_ms)
+                release(accel.push(t, {m["name"]: m["x_mm"] for m in results}, number))
             elif state == "zeroing":
                 message = f"ZEROING {len(capture.samples)}/{cfg['zero_samples']} - keep still"
                 try:
@@ -346,6 +368,14 @@ def run(args):  # F21
                         meta = {"trial_id": trial_id, "video": source.name}
                         if source.info() is not None:
                             meta["source"] = source.info()
+                        if timer:
+                            meta["frame_times"] = {
+                                "basis": timing,
+                                "method": "frame number x steady frame period; the period is the slope of the "
+                                          "line under the host stamps of the last few seconds (late stamps do "
+                                          "not pull it), and the times follow that line slowly",
+                                "history_s": core.FrameTimer.HISTORY_S, "pull_time_constant_s": core.FrameTimer.PULL_S,
+                                "host_stamps": "raw_timestamps.csv (when the raw frames are kept)"}
                         meta.update({
                             "image_size": [img.shape[1], img.shape[0]], "timing_basis": timing,
                             "scale": scale_info, "zero": zero, "warnings": warns, "config": cfg,
@@ -356,6 +386,8 @@ def run(args):  # F21
                                 "half_window_s": cfg["accel_half_window_s"],
                                 "poly_order": cfg["accel_poly_order"],
                                 "nominal_fps": fps,
+                                "window_counted_in": "frames",
+                                "frames_each_side": accel.k,
                                 **core.accel_response(cfg, fps, zero["noise_mm"])},
                             "lens_correction": "none", "validated": False,
                             "note": "Demonstration output. Accuracy has not been validated.",
@@ -409,7 +441,8 @@ def run(args):  # F21
         source.close()                 # stops the capture and finishes raw.avi
         sent = server.close() if server else None
         source_stats = source.stats() if live else None
-        summary = log.close(reason, sent, source_stats) if log else None
+        timing_stats, timing_warnings = timing_summary(timing, fps, taken, timer, latency if live else None)
+        summary = log.close(reason, sent, source_stats, timing_stats, timing_warnings) if log else None
         if writer:
             writer.release()
         if not args.no_window:
@@ -435,8 +468,44 @@ def run(args):  # F21
         print("WARNING:", w)
     if source_stats:
         print_source_stats(source_stats)
+    print_timing(summary["timing"])
     if sent:
         print_publish_stats(sent)
+
+
+def timing_summary(basis, fps, taken, timer, latency):
+    """summary.json > timing, and warnings about it. latency: lists of ms per frame (live only)."""
+    span = taken[-1] - taken[0] if len(taken) > 1 else 0
+    out = {"basis": basis, "frames_processed": len(taken),
+           "processing_fps": round((len(taken) - 1) / span, 2) if span > 0 else None}
+    warnings = []
+    if timer:
+        out.update(timer.stats())
+        if abs(out["fps"] / fps - 1) > 0.02:
+            warnings.append(f"Frames came at {out['fps']:.2f} fps, not the {fps:g} fps the source reported. The "
+                            "acceleration window was sized for the reported rate, and the first second of frame "
+                            "times used it.")
+    if latency is not None:
+        out["latency_ms"] = {k: core.spread(v) for k, v in latency.items()}
+        out["latency_note"] = ("ms from a frame's host stamp to: queue = the measurement takes it, detection = "
+                               "markers found and positions known, record = its record written and handed to "
+                               "the TCP sender (it waits for the acceleration window)")
+    return out, warnings
+
+
+def print_timing(s):
+    rate = f"processed at {s['processing_fps']:.1f} fps" if s["processing_fps"] else "processed"
+    line = f"Timing: {s['frames_processed']} frames {rate}"
+    if "frame_period_ms" in s:
+        late = s["stamp_lateness_ms"]
+        line += (f"; frame times fitted at {s['fps']:.2f} fps, host stamps late by {late['p50']:.1f} ms "
+                 f"(median), {late['p95']:.1f} ms (95th percentile), {late['max']:.1f} ms at most")
+        if s["frames_missing"]:
+            line += f"; {s['frames_missing']} frame numbers missing"
+    print(line)
+    rec = (s.get("latency_ms") or {}).get("record")
+    if rec:
+        print(f"Delay from capture to record: {rec['p50']:.0f} ms (median), {rec['p95']:.0f} ms (95th percentile)")
 
 
 def print_source_stats(s):
