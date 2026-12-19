@@ -49,6 +49,8 @@ jobs:
           python synthetic.py
           python track.py synthetic.mp4 --ref-mm 440 --zero-at 0 --no-window --trial-id ci
           python plot.py trials/ci
+      - name: Capture check of a recorded video
+        run: python check_video.py videos/Durgun_Module3.MOV --json check.json
       - name: Lens calibration end to end
         run: |
           python make_board.py
