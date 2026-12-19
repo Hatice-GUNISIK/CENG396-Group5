@@ -594,6 +594,11 @@ class EndToEnd(unittest.TestCase):
         self.assertLess(worst_a, 0.1, "true peak is 0.5 m/s2 for BASE")
         self.assertEqual(summary["warnings"], [])
         self.assertNotIn("publish", summary, "only a run with --publish reports the TCP counters")
+        timing = summary["timing"]
+        self.assertEqual((timing["basis"], timing["frames_processed"]), ("video_timestamps", syn.FPS * (syn.STILL_S + syn.MOVE_S)))
+        self.assertGreater(timing["processing_fps"], 0)
+        self.assertNotIn("latency_ms", timing, "a video file has no capture time to measure a delay from")
+        self.assertNotIn("frame_period_ms", timing, "file times are used as they are")
         for n in syn.AMP:
             d = summary["targets"][n]["dominant_frequency"]
             self.assertEqual(d["reason"], "ok", n)
@@ -1183,7 +1188,10 @@ class Batch(unittest.TestCase):
                 self.assertIn(str(trial / "summary.json"), text, "paths are printed, nothing is opened")
                 quiet(track.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
                                    "--no-window", "--trial-id", "direct"])
-                load = lambda p: json.loads(Path(p).read_text(encoding="utf-8"))
+                def load(p):      # the processing rate depends on how busy the computer was
+                    summary = json.loads(Path(p).read_text(encoding="utf-8"))
+                    self.assertGreater(summary["timing"].pop("processing_fps"), 0)
+                    return summary
                 self.assertEqual(load(trial / "summary.json"), load("trials/direct/summary.json"))
 
                 self.assertEqual(quiet(batch.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM),
@@ -1229,9 +1237,10 @@ class FakeCamera:
     """Stands in for cv2.VideoCapture(index, backend): serves the given images, one every 1/fps s
     when paced, then reports a failed read, as an unplugged camera does."""
 
-    def __init__(self, images, fps=30.0, opened=True, pace=True):
+    def __init__(self, images, fps=30.0, opened=True, pace=True, device_clock=False):
         self.images, self.fps, self.opened, self.pace = list(images), fps, opened, pace
         self.props, self.released, self.reads, self.due = {}, False, 0, None
+        self.device_clock = device_clock      # gives its own frame times (CAP_PROP_POS_MSEC), as some backends do
 
     def isOpened(self):
         return self.opened
@@ -1241,6 +1250,8 @@ class FakeCamera:
         return True
 
     def get(self, prop):
+        if prop == cv2.CAP_PROP_POS_MSEC and self.device_clock:
+            return 5000.0 + self.reads * 1000 / self.fps
         return self.fps if prop == cv2.CAP_PROP_FPS else self.props.get(prop, 0.0)
 
     def read(self):
@@ -1327,6 +1338,8 @@ class Sources(unittest.TestCase):
         self.assertEqual(src.end_reason, "camera_stopped")
         stats = src.stats()
         self.assertEqual((stats["frames_captured"], stats["frames_measured"], stats["frames_dropped"]), (5, 5, 0))
+        self.assertIsNone(stats["device_clock"], "this camera gives no times of its own")
+        self.assertEqual({f.device_t_ms for f in frames}, {None})
         src.close()
         self.assertTrue(cam.released)
 
@@ -1390,7 +1403,7 @@ class Sources(unittest.TestCase):
         d.mkdir()
         images = still_images(10)
         raw = sources.RawRecorder(d, 30.0)
-        cam = FakeCamera([images[0]] + images, pace=True)
+        cam = FakeCamera([images[0]] + images, pace=True, device_clock=True)
         with mock.patch.object(sources, "open_capture", lambda i, api: cam):
             src = sources.CameraSource(0, raw=raw)
         with src:
@@ -1400,8 +1413,13 @@ class Sources(unittest.TestCase):
         self.assertIn(stats["writer"], ("opencv_mjpeg", "ffmpeg_mjpeg"))
         with open(d / "raw_timestamps.csv", newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
-        self.assertEqual(list(rows[0]), ["raw_frame", "video_frame", "source_t_ms", "capture_unix_ms"])
+        self.assertEqual(list(rows[0]), ["raw_frame", "video_frame", "source_t_ms", "capture_unix_ms", "device_t_ms"])
         self.assertEqual([int(r["raw_frame"]) for r in rows], list(range(10)))
+        self.assertEqual([float(r["device_t_ms"]) for r in rows], [f.device_t_ms for f in frames],
+                         "the camera's own times are kept beside the host stamps")
+        clock = src.stats()["device_clock"]
+        self.assertEqual((clock["frames_with_time"], clock["steps_not_increasing"]), (10, 0))
+        self.assertAlmostEqual(clock["step_ms"]["p50"], 1000 / 30, delta=0.01)
         with sources.VideoFileSource(d / "raw.avi", timestamps=d / "raw_timestamps.csv") as again:
             back = list(again)
             self.assertEqual(again.timing_basis, "host_clock")
@@ -1490,8 +1508,12 @@ class LiveTrack(unittest.TestCase):
         # shared macOS runner a median of about 23 ms and up to about 80 ms). Their times are fitted
         # to the frame numbers, so the acceleration matches the file path anyway.
         same, diffs = compare_accel(file_recs, live_recs)
-        print(f"\n  simulated live on this computer: acceleration validity as in the file path for {same:.1%} "
-              f"of values, values at most {max(diffs):.4f} m/s2 apart", file=sys.__stderr__)
+        timing = summary["timing"]
+        late = timing["stamp_lateness_ms"]
+        print(f"\n  simulated live on this computer: host stamps late by {late['p50']:.1f} ms (median), "
+              f"{late['p95']:.1f} ms (95th percentile), {late['max']:.1f} ms at most; acceleration validity as in "
+              f"the file path for {same:.1%} of values, values at most {max(diffs):.4f} m/s2 apart",
+              file=sys.__stderr__)
         self.assertGreaterEqual(same, 0.97)
         self.assertLess(max(diffs), 0.02)
         # It is exactly what the acceleration filter gives for the records' frame numbers and times.
@@ -1505,11 +1527,24 @@ class LiveTrack(unittest.TestCase):
             for m in r["markers"]:
                 self.assertEqual({k: m[k] for k in ("vx_mm_s", "ax_m_s2", "accel_valid", "accel_reason")},
                                  acc[m["name"]], (r["video_frame"], m["name"]))
+        # Speed and delay numbers (summary.json > timing).
+        self.assertEqual((timing["basis"], timing["frames_missing"]), ("host_clock_fitted", 0))
+        self.assertAlmostEqual(timing["fps"], syn.FPS, delta=0.1)
+        self.assertEqual(timing["frames_processed"], syn.FPS * (syn.STILL_S + syn.MOVE_S))
+        self.assertGreater(timing["processing_fps"], 0)
+        lat = timing["latency_ms"]
+        self.assertLessEqual(0, lat["queue"]["p50"])
+        self.assertLessEqual(lat["queue"]["p50"], lat["detection"]["p50"])
+        self.assertLessEqual(lat["detection"]["p50"], lat["record"]["p50"])
+        k = core._frames_each_side(cfg, syn.FPS)
+        self.assertGreaterEqual(lat["record"]["p50"], k * 1000 / syn.FPS,
+                                "a record waits for the frames after it in the acceleration window")
 
         self.assertEqual(quiet(track.main, ["trials/live/raw.avi", "--timestamps", "trials/live/raw_timestamps.csv",
                                             *common, "--trial-id", "again"]), 0)
-        again, meta2, _ = self.load("again")
+        again, meta2, summary2 = self.load("again")
         self.assertEqual(meta2["timing_basis"], "host_clock_fitted")
+        self.assertNotIn("latency_ms", summary2["timing"], "measured again from a file: no capture delay")
         self.assertEqual(len(again), len(live_recs))
         worst, same = 0.0, []
         for l, a in zip(live_recs, again):    # the same frames at the same times
@@ -1566,6 +1601,10 @@ class LiveTrack(unittest.TestCase):
         same, diffs = compare_accel([by_frame[r["video_frame"]] for r in rest], rest)
         self.assertGreaterEqual(same, 0.97)
         self.assertLess(max(diffs), 0.02)
+        timing = summary["timing"]
+        self.assertEqual(timing["frames_missing"], 1)
+        self.assertGreater(timing["stamp_lateness_ms"]["max"], 33)
+        self.assertGreater(timing["stamp_lateness_ms"]["p50"], 5)
 
     def test_camera_trial_with_publish(self):
         self.enterContext(mock.patch.object(sources, "FRAME_QUEUE", 1000))    # see above
