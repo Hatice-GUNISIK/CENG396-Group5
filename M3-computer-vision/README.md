@@ -9,25 +9,39 @@ step the acceleration is calculated from.
 
 1. Each frame gives the target's signed X position in mm (along the line from reference 0 to 1).
 2. For every frame, a 4th-order polynomial is fitted (least squares, real frame times) to that target's
-   positions in the frames within ±0.2 s (13 frames at 30 fps).
+   positions in the frames within ±0.11 s (7 frames at 30 fps, 13 at 60 fps).
 3. The polynomial's second derivative at the frame is the acceleration; its first derivative is the velocity.
 4. If any frame in that window has no valid position, or the window runs past the start or end of the
    video, the acceleration is `null` with a reason (`gap_in_window`, `edge`), never 0 or a guess.
 
-Settings in `config.json`: `accel_half_window_s` (0.2) and `accel_poly_order` (4). At 30 fps this gives:
+Settings in `config.json`: `accel_half_window_s` (0.11) and `accel_poly_order` (4). Fraction of a
+sinusoidal acceleration's true amplitude that is reported:
 
-| Motion frequency | 0.5 Hz | 1 Hz | 2 Hz | 3 Hz | 5 Hz |
-|---|---|---|---|---|---|
-| Fraction of the true amplitude reported | 1.00 | 1.00 | 0.95 | 0.79 | 0.22 |
+| Frame rate (frames in window) | 0.5 Hz | 1 Hz | 2 Hz | 3 Hz | 4 Hz | 5 Hz |
+|---|---|---|---|---|---|---|
+| 30 fps (7) | 1.00 | 1.00 | 1.00 | 0.98 | 0.95 | 0.90 |
+| 60 fps (13) | 1.00 | 1.00 | 1.00 | 0.98 | 0.95 | 0.89 |
 
-So shaking up to about 2 Hz is reproduced; faster motion is smoothed out. A wider window gives less noise
-but cuts off lower frequencies; a narrower one the opposite. Each run's `metadata.json` lists this table
-and the acceleration noise expected from the still-period position noise.
+The crank of the test rig runs up to about 5 Hz, so the window is short enough to keep at least 90 % of
+the acceleration up to 5 Hz. The price is noise: at 30 fps a still position noise of 0.01 mm gives about
+0.008 m/s² of acceleration noise, about 5.6 times more than the earlier ±0.2 s window (which kept only
+79 % at 3 Hz and 22 % at 5 Hz). A wider window gives less noise but cuts off lower frequencies.
 
-Records are written 0.2 s after their frame, because the window needs the frames after it.
+Why 0.11 s and not 0.1 s: 0.1 s is a whole number of frames at both 30 and 60 fps, so the window edge
+would sit exactly on a frame and a few milliseconds of timestamp jitter would drop it; at 30 fps the fit
+would then have too few points and give no acceleration. At 0.11 s the edge is at least 6.7 ms from a
+frame at both rates. `metadata.json` warns if a setting puts the edge within 3 ms of a frame or leaves
+fewer frames than the fit needs (`accel_poly_order` + 3).
+
+Each run's `metadata.json` lists this table and the acceleration noise expected from the still-period
+position noise. `summary.json` gives each target's main motion frequency (FFT of its longest unbroken
+stretch of valid positions) and the fraction kept there; if that is below 0.9 it warns that the
+acceleration is shown too low.
+
+Records are written 0.11 s after their frame, because the window needs the frames after it.
 
 What limits it on real video: one invalid frame (motion blur, a hand over a marker) removes the
-acceleration for 13 frames around it. Fast swings are where blur happens, so their acceleration is often
+acceleration for 7 frames around it. Fast swings are where blur happens, so their acceleration is often
 missing. Use 60 fps if the phone offers it, plenty of light, and a short exposure.
 
 Acceleration from a camera is not the same as an accelerometer reading. Compare it with Module 2's IMUs
@@ -85,10 +99,11 @@ For each video it writes the data, the plots and `annotated.mp4` into `trials/<v
 the others. At the end it prints the paths of what it made. On macOS `./make_annotated.sh` still works
 and calls `batch.py`.
 
-`results/` was made on macOS. On Windows the same video decodes very slightly differently: positions
-differ from `results/` by up to about 0.006 mm. For the still and marker-loss videos every count is the
-same; in the two moving videos one or two borderline frames per target land on the other side of a
-validity limit, which also changes the acceleration of the frames around them.
+`results/` is made on macOS, the presentation platform, by the `results` job of
+`.github/workflows/m3-tests.yml` (it runs `batch.py` after every push that passes the tests and uploads
+the trial folders as an artifact). On Windows the same videos give very slightly different positions
+(differences of the order of 0.005 mm); in the moving videos one or two borderline frames per target can
+land on the other side of a validity limit, which also changes the acceleration of the frames around them.
 
 ## Use it with a phone video
 
@@ -114,11 +129,13 @@ marker plane); `--mm-per-px 0.5`. Other options: `python track.py --help`.
 | `measurements.jsonl` | same data in the documented schema; each marker has `ax_m_s2`, `vx_mm_s`, `accel_valid`, `accel_reason` next to `x_mm`; invalid is `null` |
 | `events.jsonl` | `marker_lost` after 3 bad frames in a row, `marker_recovered` on return |
 | `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions |
-| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range |
+| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings` |
 | `annotated.mp4` | only with `--save-video`; shows each target's acceleration and position |
 | `plot.png`, `plot_displacement.png` | after `python plot.py trials/<trial_id>` |
 
 Acceleration reasons: `ok`, `gap_in_window`, `edge`, `too_few_points`.
+Main frequency reasons: `ok`, `no_valid_data`, `too_short` (longest valid stretch under 2 s), `no_motion`
+(under 1 mm peak to peak); `hz` is then `null`.
 Displacement reasons: `ok`, `missing`, `ambiguous`, `low_quality`, `size_changed`, `reference_lost`, `reference_moved`.
 `size_changed`: one of the marker's four edges is more than `max_edge_change_percent` (2 %) longer or
 shorter than when zero was taken. This catches a partly covered marker, which is often still detected
