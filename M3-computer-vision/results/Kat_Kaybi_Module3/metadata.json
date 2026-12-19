@@ -1,6 +1,6 @@
 {
   "trial_id": "Kat_Kaybi_Module3",
-  "video": "Kat_Kaybi_Module3.MOV",
+  "video": "/Users/runner/work/CENG396-Group5/CENG396-Group5/M3-computer-vision/videos/Kat_Kaybi_Module3.MOV",
   "image_size": [
     1920,
     1080
@@ -108,35 +108,36 @@
     "reference_max_stretch_percent": 0.5,
     "max_edge_change_percent": 2.0,
     "warn_percent": 3.0,
-    "accel_half_window_s": 0.2,
+    "accel_half_window_s": 0.11,
     "accel_poly_order": 4
   },
   "acceleration": {
     "method": "second derivative of a least-squares polynomial fitted to the displacement over +-accel_half_window_s around each frame",
     "source": "camera displacement (not an accelerometer)",
-    "half_window_s": 0.2,
+    "half_window_s": 0.11,
     "poly_order": 4,
     "nominal_fps": 30.0,
-    "frames_in_window": 13,
+    "frames_in_window": 7,
     "gain_at_hz": {
       "0.5": 1.0,
-      "1": 0.996,
-      "2": 0.949,
-      "3": 0.794,
-      "5": 0.219
+      "1": 1.0,
+      "2": 0.997,
+      "3": 0.984,
+      "4": 0.954,
+      "5": 0.898
     },
     "noise_m_s2": {
-      "BASE": 0.0011505430775304365,
-      "FLOOR_1": 0.0009447843408957949,
-      "FLOOR_2": 0.0005233365316799802,
-      "FLOOR_3": 0.0008439865934696392
+      "BASE": 0.006495891216611275,
+      "FLOOR_1": 0.005334190802129712,
+      "FLOOR_2": 0.002954723943729834,
+      "FLOOR_3": 0.0047650932907482265
     }
   },
   "lens_correction": "none",
   "validated": false,
   "note": "Demonstration output. Accuracy has not been validated.",
   "versions": {
-    "python": "3.9.6",
+    "python": "3.12.10",
     "opencv": "4.13.0",
     "numpy": "2.0.2"
   }
