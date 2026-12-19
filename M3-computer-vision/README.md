@@ -131,7 +131,32 @@ or, for real measurements from a recorded video arriving as if from a camera (se
     python track.py --simulate-live videos/Kat_Kaybi_Module3.MOV --ref-mm 299 --zero-at 1 --no-window --publish 127.0.0.1:5003 --wait-for-client
 
 Module 4 shows the stream as unsynchronized (no clock map is agreed yet for live Module 3 data) and plots
-it on Module 3's own time axis.
+it on Module 3's own time axis. The next section does both steps in one command.
+
+## Module 3 and Module 4 together, in one command (no camera)
+
+    python run_live_demo.py                                  videos/Bilinen_Hareket_Module3.MOV
+    python run_live_demo.py videos/Kat_Kaybi_Module3.MOV     another video (--ref-mm 299 --zero-at 1 are the defaults)
+
+Starts Module 3 on the video played as if live (`track.py --simulate-live ... --publish 127.0.0.1:5003
+--wait-for-client`), then Module 4's dashboard in live mode (`python -m app --live`, run from
+`../M4-digital-twin` as it is), and prints the dashboard address (`http://127.0.0.1:8765`) to open in a
+browser. Both programs run with the same Python, and their output is shown tagged `[M3]` and `[M4]`. When
+the video ends, the script asks Module 4 what it received from Module 3 and prints, for example,
+`Module 4 received 1153 of 1153 records from Module 3; contract: ready; rejections: 0.`; the full answer
+is saved as `m4_status.json` in the trial folder. The dashboard keeps running until Ctrl+C
+(`--stop-when-done` stops it at once). Ctrl+C stops both; Module 3 keeps the records measured so far.
+Other options: `--m3-port`, `--dashboard-port`, `--trial-id`, `--no-raw`, `--m4-dir`; see `--help`.
+
+Module 4 needs nothing beyond the Python standard library, so on the Mac the environment made for
+Module 3 (see Setup) runs it too: after `.venv/bin/python -m unittest -v`, run
+`.venv/bin/python run_live_demo.py`. To check Module 4 itself on that Mac:
+`cd ../M4-digital-twin` and `../M3-computer-vision/.venv/bin/python -m unittest discover -s tests`.
+
+The dashboard plots Module 3's positions (`x_mm`). It does not show Module 3's acceleration (Module 4
+reads only `x_mm`; its acceleration charts come from Module 2's IMUs), and it keeps live Module 3 data
+unsynchronized until a clock map is agreed. `INTEGRATION_M4.md` describes what Module 3 sends, including
+the capture time that a clock map could use, and `examples/` has short runs in the current format.
 
 ## Live camera, and a recorded video played as if live (F05, F06, F18)
 
@@ -166,7 +191,11 @@ jitter. A frame dropped on the way leaves its frame number out, so it is a gap, 
 `timing_basis` is then `host_clock_fitted`; `source_t_ms` (and `t_ms`) are these times, in ms since the
 first frame. The stamps as taken are kept in `raw_timestamps.csv` (`source_t_ms`, and the wall-clock
 `capture_unix_ms`), and `metadata.json` > `source` > `origin_unix_ms` is the wall-clock time of the first
-frame, for matching with other modules on the same computer. The measurement record has no new field.
+frame. Each live record also carries `capture_unix_ms`: its fitted frame time on the computer's wall
+clock, in Unix ms (`origin_unix_ms` + `source_t_ms`), for matching with other modules on the same
+computer; `capture_unix_ms - t_ms` is one number for the whole trial. It is the time the frame reached the
+computer (on the fitted line), not the moment of exposure, which is earlier by the camera's own delay
+(not measured). Records from a video file or the mock have no such field.
 If the camera's backend gives frames a timestamp of its own (`CAP_PROP_POS_MSEC`), it is kept in
 `raw_timestamps.csv` (`device_t_ms`) and summarised in `summary.json` > `source` > `device_clock`, but not
 used yet; whether the presentation camera gives correct ones has not been checked.
@@ -240,11 +269,12 @@ marker plane); `--mm-per-px 0.5`. Other options: `python track.py --help`.
 | File | Content |
 |---|---|
 | `measurements.csv` | one row per frame: per target `ax_m_s2`, `accel_reason`, `vx_mm_s`, `x_mm`, `valid`, `confidence`, `reason`; an invalid value is an **empty cell** |
-| `measurements.jsonl` | same data in the documented schema; each marker has `ax_m_s2`, `vx_mm_s`, `accel_valid`, `accel_reason` next to `x_mm`; invalid is `null` |
+| `measurements.jsonl` | same data in the documented schema; each marker has `ax_m_s2`, `vx_mm_s`, `accel_valid`, `accel_reason` next to `x_mm`; invalid is `null`; live records also `capture_unix_ms` |
 | `events.jsonl` | `marker_lost` after 3 bad frames in a row, `marker_recovered` on return |
 | `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions; for a live trial (or `--timestamps`) also `source`: kind, camera format asked for and received, `origin_unix_ms` |
 | `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings`; `timing` (processing rate; live: frame rate, stamp lateness, delays); for a live trial the frame counters under `source` (with the raw recording's under `source.raw`); with `--publish`, the TCP counters under `publish` |
 | `raw.avi`, `raw_timestamps.csv` | live trials only (not with `--no-raw`): every captured frame and its times |
+| `m4_status.json` | only from `run_live_demo.py`: what Module 4 reported about the Module 3 stream |
 | `annotated.mp4` | only with `--save-video`; shows each target's acceleration and position |
 | `plot.png`, `plot_displacement.png` | after `python plot.py trials/<trial_id>` |
 
