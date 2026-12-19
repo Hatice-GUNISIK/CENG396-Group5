@@ -175,13 +175,13 @@ class ZeroAndScale(Base):
         self.assertTrue(any("Plane check: FLOOR_3" in w for w in warns), warns)
 
     def test_bad_config(self):
-        raw = json.loads((HERE / "config.json").read_text())
+        raw = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
         changes = [{"marker_size_mm": 0}, {"x_sign": 2}, {"dictionary": "DICT_NOPE"},
                    {"targets": {"BASE": 0}}, {"sharpness_low": 999}]
         for c in changes:
             with tempfile.TemporaryDirectory() as d:
                 p = Path(d) / "c.json"
-                p.write_text(json.dumps({**raw, **c}))
+                p.write_text(json.dumps({**raw, **c}), encoding="utf-8")
                 with self.assertRaises(core.SetupError):
                     core.load_config(p)
 
@@ -279,10 +279,10 @@ class EndToEnd(unittest.TestCase):
                     self.assertEqual(track.main(argv), 0)
                     with contextlib.redirect_stderr(io.StringIO()):
                         self.assertEqual(track.main(argv), 1, "must not overwrite a trial")
-                recs = [json.loads(s) for s in Path("trials/t/measurements.jsonl").read_text().splitlines()]
-                with open("trials/t/measurements.csv", newline="") as f:
+                recs = [json.loads(s) for s in Path("trials/t/measurements.jsonl").read_text(encoding="utf-8").splitlines()]
+                with open("trials/t/measurements.csv", newline="", encoding="utf-8") as f:
                     rows = list(csv.DictReader(f))
-                events = [json.loads(s) for s in Path("trials/t/events.jsonl").read_text().splitlines()]
+                events = [json.loads(s) for s in Path("trials/t/events.jsonl").read_text(encoding="utf-8").splitlines()]
             finally:
                 os.chdir(old)
         self.assertEqual(len(recs), int((syn.STILL_S + syn.MOVE_S) * syn.FPS) - 30)
@@ -321,6 +321,27 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual([(e["type"], e["id"]) for e in events],
                          [("marker_lost", 23), ("marker_recovered", 23),
                           ("marker_lost", 1), ("marker_recovered", 1)])
+
+
+class Portability(unittest.TestCase):
+    """The code must run unchanged on macOS (the presentation laptop) and Windows."""
+
+    def test_no_platform_specific_calls(self):
+        banned = ["os.startfile", "os.system", "shell=True", "subprocess.call(\"", "\"open\"", "'open'",
+                  "\"start\"", "/bin/", ".venv/bin", ".venv\\\\Scripts", "/tmp/"]
+        for f in sorted(HERE.glob("*.py")):
+            if f.name == Path(__file__).name:
+                continue
+            src = f.read_text(encoding="utf-8")
+            for b in banned:
+                self.assertNotIn(b, src, f"{f.name} uses {b}")
+
+    def test_text_files_opened_with_encoding(self):
+        import re
+        for f in sorted(HERE.glob("*.py")):
+            for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                if re.search(r"(\bopen\(|\.read_text\(|\.write_text\()", line) and "encoding=" not in line:
+                    self.fail(f"{f.name}:{i} opens a text file without encoding=")
 
 
 if __name__ == "__main__":

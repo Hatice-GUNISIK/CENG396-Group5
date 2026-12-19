@@ -17,7 +17,7 @@ COLORS = [(180, 90, 20), (40, 140, 40), (20, 120, 220), (150, 40, 150)]
 
 
 def load(d):
-    recs = [json.loads(s) for s in (d / "measurements.jsonl").read_text().splitlines()]
+    recs = [json.loads(s) for s in (d / "measurements.jsonl").read_text(encoding="utf-8").splitlines()]
     names = [m["name"] for m in recs[0]["markers"]]
     t = np.array([r["t_ms"] for r in recs]) / 1000
 
