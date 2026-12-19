@@ -2318,7 +2318,16 @@ class CaptureCheck(unittest.TestCase):
             with mock.patch.object(sources, "open_capture", lambda index, api: cam):
                 code = quiet(check_video.main, ["--camera", "1", "--seconds", "30", "--json", str(out)])
             r = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual(code, 0, r["problems"])
+        self.assertEqual(code, 0 if r["suitable"] else 2)
+        # The fake camera paces itself with sleep; a busy shared computer wakes it late, so it really
+        # delivers fewer than 30 frames a second (22 fps seen on a macOS runner) and the check may
+        # rightly call that too slow. Anything else would be a fault.
+        self.assertGreater(r["timing"]["fps"], 10)
+        self.assertLess(r["timing"]["fps"], 31)
+        for p in r["problems"]:
+            self.assertTrue(p.startswith("Frame rate"), r["problems"])
+        for name, t in r["targets"].items():
+            self.assertEqual((t["acceleration_usable"], t["lost_frames"]), (1.0, {}), name)
         self.assertEqual(r["frames"], 39, "the frame read at opening only checks the camera")
         self.assertEqual(r["timing"]["basis"], "host_clock_fitted")
         self.assertEqual((r["timing"]["frames_missing"], r["timing"]["frames_dropped"]), (0, 0))
