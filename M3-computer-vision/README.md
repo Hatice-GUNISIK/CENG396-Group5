@@ -224,6 +224,44 @@ same stamps in the same way). MJPEG is not lossless: on
 `Bilinen_Hareket_Module3.MOV` the positions came back within 0.015 mm and one marker value in 4612 changed
 validity.
 
+## Lens calibration (F02, F03)
+
+A phone's wide lens bends straight lines, most near the edges of the image, where the reference markers
+usually are. Without a correction the scale taken from the references and the targets' positions are
+off by an amount that depends on where they sit in the image. With a calibration, the corners of every
+detected marker are corrected for the lens before anything is measured (`cv2.undistortPoints`; only the
+corners, not the whole image, which is much cheaper and gives the same positions).
+
+    python make_board.py                                     board.pdf: 9 x 6 inner corners, 25 mm squares, A4 landscape
+    python calibrate.py --camera N --width 1920 --height 1080 --seconds 60
+    python calibrate.py board_photos/                         or a folder of images
+    python calibrate.py trials/<trial_id>/raw.avi             or a video (a frame every 0.5 s)
+    python track.py --camera N --width 1920 --height 1080 --ref-mm D --calibration calibration.json
+
+Print `board.pdf` at 100 %, glue it flat on something stiff and measure 10 squares (`--square-mm`). Take
+the views with the camera that will measure, at the same size and zoom as the trials: phone photos have
+another size and crop than the video and do not fit. Show the whole board in 15–20 places, the corners
+of the image included, tilted up to about 30 degrees, held still. `--camera` shows a window (the board's
+corners are drawn when it is found, Q stops) and keeps the frames it used in `calibration_views/`.
+
+`calibrate.py` writes `calibration.json`: camera matrix, distortion (OpenCV k1 k2 p1 p2 k3), image size,
+`calibration_id`, the reprojection error overall (`rms_px`) and per view, and the images it did not use.
+It stops, and leaves an earlier `calibration.json` as it was, when fewer than `--min-views` (10) views
+show the whole board, or the error is above `--max-rms` (1 px). An image of another size than the first
+one is not used and is listed with its size. Views far worse than the rest (over 3 times the median
+error and over 0.5 px) are dropped once and the solve is repeated.
+`track.py --calibration` stops before measuring if the image does not have the calibrated size. The
+trial's `metadata.json` then has `lens_correction: "corner_points"` and the calibration under
+`calibration`; the records do not change. `batch.py --calibration` passes it to every video.
+
+What has been checked, with computer-drawn images only (`synthetic_lens.py` makes them: an 800x600 camera
+with strong barrel distortion, k1 = -0.28, up to about 50 px at the corners): `calibrate.py` finds the
+camera matrix within 0.2 % and corrects points to within 0.07 px of where a distortion-free lens puts
+them, everywhere the boards covered (allowing the small overall scale and shift that the references and
+the zero take out). In the synthetic marker scene seen through a lens with k1 = -0.2, a 20 mm move of
+BASE measured 20.91 mm without the correction and 20.008 mm with it. How much a real phone lens bends,
+and how well it calibrates, has not been measured.
+
 ## Plot a run
 
     python plot.py trials/<trial_id>
@@ -271,7 +309,7 @@ marker plane); `--mm-per-px 0.5`. Other options: `python track.py --help`.
 | `measurements.csv` | one row per frame: per target `ax_m_s2`, `accel_reason`, `vx_mm_s`, `x_mm`, `valid`, `confidence`, `reason`; an invalid value is an **empty cell** |
 | `measurements.jsonl` | same data in the documented schema; each marker has `ax_m_s2`, `vx_mm_s`, `accel_valid`, `accel_reason` next to `x_mm`; invalid is `null`; live records also `capture_unix_ms` |
 | `events.jsonl` | `marker_lost` after 3 bad frames in a row, `marker_recovered` on return |
-| `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions; for a live trial (or `--timestamps`) also `source`: kind, camera format asked for and received, `origin_unix_ms` |
+| `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions; `lens_correction` (`none` or `corner_points`) and, with `--calibration`, the calibration used; for a live trial (or `--timestamps`) also `source`: kind, camera format asked for and received, `origin_unix_ms` |
 | `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings`; `timing` (processing rate; live: frame rate, stamp lateness, delays); for a live trial the frame counters under `source` (with the raw recording's under `source.raw`); with `--publish`, the TCP counters under `publish` |
 | `raw.avi`, `raw_timestamps.csv` | live trials only (not with `--no-raw`): every captured frame and its times |
 | `m4_status.json` | only from `run_live_demo.py`: what Module 4 reported about the Module 3 stream |
@@ -301,7 +339,9 @@ Sharpness limits (10 / 50) were set from the first phone pilot video and are sti
 
 ## Not in this version
 
-Lens-distortion correction (F02/F03). The live camera path has been tried with a stand-in camera in the
+A lens calibration of the presentation camera (the tools are there, see "Lens calibration"; they have
+been tried on computer-drawn images only). The whole image is not undistorted as the document's F07
+says; only the marker corners are, which gives the same positions. The live camera path has been tried with a stand-in camera in the
 tests and with `--simulate-live`, not yet with the presentation camera (an iPhone on a Mac). A frame the
 camera itself skips without its frame counter showing it is not detected: in a simulation the acceleration
 in the frames around it was wrong by more than its peak, and for the next 6 s off by about 1.5 % at 30 fps
