@@ -302,6 +302,64 @@ Keys: SPACE pause, Z zero, Q quit.
 Scale choices (use one): `--ref-mm D`; `--ruler-mm 100` (click two ruler marks; the ruler must lie in the
 marker plane); `--mm-per-px 0.5`. Other options: `python track.py --help`.
 
+## Check a recording or a camera before measuring
+
+`check_video.py` looks at every frame as `track.py` would and says whether the capture is good enough to
+measure acceleration, and why not. It needs no zero and no scale, and measures nothing.
+
+    python check_video.py my_video.mov
+    python check_video.py --camera N --seconds 20 --width 1920 --height 1080 --fps 60
+    python check_video.py my_video.mov --json check.json      # also save the full report
+
+During a camera check, move the model as it will move in the trial. The report gives:
+
+- the real frame rate and how even the frame times are (irregular steps, missing frames; for a camera,
+  frames the camera skipped, frames this computer dropped and how late the host stamps were);
+- for each marker: how often it is found and usable, how often it is soft (blurred), its median sharpness
+  and its size in pixels;
+- for each target: how often its position and its acceleration could be calculated, and why frames were
+  lost: `blur` (moved too fast for the exposure), `hidden` (covered or out of the picture), `distorted`
+  (sharp but its edges changed length: partly covered or turned), `low_quality`, or `reference` (a
+  reference marker was not usable);
+- the five worst moments (time, frames, markers and cause).
+
+The verdict is **not suitable** when a target's acceleration can be calculated in fewer than 90 % of
+the frames, a marker is never found, the frame rate is under 24 fps, more than 1 % of the frame steps are
+uneven or missing, or (camera) this computer drops more than 1 % of the frames. Under 50 fps a note
+recommends 60 fps. Exit code: 0 suitable, 2 not suitable, 1 could not check. The limits are in
+`quality.py`; they were set from the five recorded videos and are not validated.
+
+The five recorded videos (Windows; acceleration possible for BASE / FLOOR_1 / FLOOR_2 / FLOOR_3):
+
+| Video | Verdict | Acceleration possible | Main cause of lost frames |
+|---|---|---|---|
+| `Durgun_Module3` | suitable | 100 / 100 / 100 / 100 % | none |
+| `Hizli_Hareket_Module3` | not suitable | 64 / 66 / 72 / 78 % | blur on every floor; a hand also covers BASE and FLOOR_1 for a while |
+| `Bilinen_Hareket_Module3` | not suitable | 88 / 99 / 99 / 98 % | BASE distorted while the hand pushes its card |
+| `Kat_Kaybi_Module3` | not suitable | 64 / 82 / 63 / 59 % | hidden (markers covered on purpose) |
+| `Referans_Kaybi_Module3` | not suitable | 33 / 34 / 34 / 34 % | reference (a reference covered on purpose) |
+
+## Capture guide
+
+Acceleration needs the markers sharp **while they move**. At 3 Hz and ±9 mm the base moves at up to
+170 mm/s: 2.8 mm (about 6 px at the test videos' scale) during a 1/60 s exposure, 0.17 mm during 1/1000 s.
+
+- **Frame rate:** 60 fps if the camera offers it, at a fixed rate, no slow motion. The acceleration window
+  (±0.11 s) then holds 13 frames instead of 7: the same response (about 98 % of a 3 Hz motion, 89 % of
+  5 Hz) with about 30 % less noise from the same position noise.
+- **Exposure:** 1/500 to 1/1000 s. A phone's own camera app usually does not let you set it; use a camera
+  app with manual shutter and frame rate (for example Blackmagic Camera on an iPhone; check that it runs
+  on your phone). A live camera on a Mac (Continuity Camera) chooses its exposure itself, so there the
+  only lever is light.
+- **Light:** plenty, even and steady: daylight or a bright LED lamp without flicker. Short exposures
+  darken the image, and the detector needs contrast.
+- **Focus:** fixed (tap and lock on the marker plane). **Stabilization off**, HDR off, zoom at 1x
+  (main camera), the same camera settings for calibration and trials.
+- **Framing:** all six markers in the picture for the whole motion (the stage moves ±35 mm, plus the
+  crank's stroke), nothing passes in front of them, phone fixed and square to the marker plane.
+- **Before every session:** record 10–20 s with the real motion and run `check_video.py` on it (or
+  `--camera N` for a live trial). Fix what it reports first.
+
 ## Output: `trials/<trial_id>/`
 
 | File | Content |
