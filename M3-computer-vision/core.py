@@ -631,13 +631,14 @@ EVENT_TYPES = ("marker_lost", "marker_recovered")
 
 
 def build_record(cfg, *, trial_id, frame_id, video_frame, source_t_ms, t0_ms, timing_basis,
-                 markers, events, status=None, source="cv"):  # F14
+                 markers, events, status=None, source="cv", capture_unix_ms=None):  # F14
     """The one `type: measurement` record (schema_version 1) that every producer writes or sends.
 
-    t_ms is the time since the trial's first record (source_t_ms - t0_ms). Markers come in config
-    target order, each with every field of MARKER_KEYS. A valid value is a finite number; an
-    invalid one is None (never 0) with a reason other than "ok", and confidence 0. An
-    acceleration needs a valid position in the same frame. Status precedence: reference_lost /
+    t_ms is the time since the trial's first record (source_t_ms - t0_ms). capture_unix_ms (live
+    sources only; left out when None) is the frame's time on the host's wall clock, in Unix ms.
+    Markers come in config target order, each with every field of MARKER_KEYS. A valid value is a
+    finite number; an invalid one is None (never 0) with a reason other than "ok", and confidence
+    0. An acceleration needs a valid position in the same frame. Status precedence: reference_lost /
     reference_moved (every target invalid), degraded (some invalid), ok (all valid). Without a
     status it is taken from the markers; a given one must agree. Raises RecordError on any breach.
     """
@@ -653,6 +654,8 @@ def build_record(cfg, *, trial_id, frame_id, video_frame, source_t_ms, t0_ms, ti
         fail("times must be finite and not before the first record")
     if not (isinstance(timing_basis, str) and timing_basis):
         fail("timing_basis must be a non-empty string")
+    if capture_unix_ms is not None and not (_is_number(capture_unix_ms) and capture_unix_ms > 0):
+        fail("capture_unix_ms must be a positive finite number when given")
 
     targets = list(cfg["targets"].items())
     if [(m.get("name"), m.get("id")) for m in markers] != targets:
@@ -698,10 +701,13 @@ def build_record(cfg, *, trial_id, frame_id, video_frame, source_t_ms, t0_ms, ti
     for e in events:
         if not (isinstance(e, dict) and e.get("type") in EVENT_TYPES and e.get("id") in ids):
             fail(f"unknown event {e!r}")
-    return {"type": "measurement", "schema_version": 1, "source": source, "trial_id": trial_id,
-            "frame_id": frame_id, "video_frame": video_frame, "t_ms": source_t_ms - t0_ms,
-            "source_t_ms": source_t_ms, "timing_basis": timing_basis, "status": status,
-            "markers": out, "events": list(events)}
+    rec = {"type": "measurement", "schema_version": 1, "source": source, "trial_id": trial_id,
+           "frame_id": frame_id, "video_frame": video_frame, "t_ms": source_t_ms - t0_ms,
+           "source_t_ms": source_t_ms}
+    if capture_unix_ms is not None:
+        rec["capture_unix_ms"] = capture_unix_ms
+    rec.update({"timing_basis": timing_basis, "status": status, "markers": out, "events": list(events)})
+    return rec
 
 
 def make_mock_records(cfg, trial_id, duration_s, fps, amplitudes_mm, freq_hz, losses=()):  # F15
