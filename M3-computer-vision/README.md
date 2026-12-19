@@ -81,6 +81,21 @@ The commands below are written as `python ...`. Either activate the environment 
 
 Add `--no-window` (it then needs `--zero-at`) to run without a window.
 
+## Mock records (no video at all)
+
+    python mock_records.py --duration 20 --freq 2 --lose FLOOR_3:5:6 --lose REF_RIGHT:12:12.5
+
+Writes `trials/<trial_id>/measurements.jsonl` with records of the same schema as `track.py`
+(`source` is `cv_mock`), for Module 4 and transport tests. Every target moves as `x = A sin(2 pi f t)`
+(default `A`: BASE 9, FLOOR_1 12, FLOOR_2 15, FLOOR_3 18 mm; change with `--amp FLOOR_3=20`), so its
+true acceleration `-A (2 pi f)^2 sin(2 pi f t)` is known exactly and is what the records carry.
+`--lose NAME:START_S:END_S` makes a marker unusable in that window: a target becomes `null`
+(`missing`), a reference makes every target `null` (`reference_lost`). As in a real trial, the
+acceleration is `null` within the window half-width of a lost position (`gap_in_window`) and of either
+end (`edge`), and one `marker_lost` / `marker_recovered` event is reported. Both `track.py` and the mock
+build each record with the same function (`core.build_record`, F14), which refuses a record whose
+values and `valid` flags, reasons, order or status disagree.
+
 ## Plot a run
 
     python plot.py trials/<trial_id>
@@ -137,6 +152,8 @@ Acceleration reasons: `ok`, `gap_in_window`, `edge`, `too_few_points`.
 Main frequency reasons: `ok`, `no_valid_data`, `too_short` (longest valid stretch under 2 s), `no_motion`
 (under 1 mm peak to peak); `hz` is then `null`.
 Displacement reasons: `ok`, `missing`, `ambiguous`, `low_quality`, `size_changed`, `reference_lost`, `reference_moved`.
+Record `status`: `reference_lost` or `reference_moved` (every target invalid; a target that was already
+unusable keeps its own reason), else `degraded` (some target invalid), else `ok`.
 `size_changed`: one of the marker's four edges is more than `max_edge_change_percent` (2 %) longer or
 shorter than when zero was taken. This catches a partly covered marker, which is often still detected
 but with a wrong centre. Fast motion blur can also trigger it. With a tilted camera, markers that move
@@ -149,5 +166,4 @@ Sharpness limits (10 / 50) were set from the first phone pilot video and are sti
 
 ## Not in this version
 
-Live camera, lens-distortion correction (F02/F03), raw-video sidecar (F18), TCP to Module 4 (F19), and the
-mock-record stream (F15; `synthetic.py` makes a test video instead).
+Live camera, lens-distortion correction (F02/F03), raw-video sidecar (F18) and TCP to Module 4 (F19).
