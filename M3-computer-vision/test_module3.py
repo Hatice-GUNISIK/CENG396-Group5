@@ -11,6 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import batch
 import core
 import synthetic as syn
 import track
@@ -175,13 +176,13 @@ class ZeroAndScale(Base):
         self.assertTrue(any("Plane check: FLOOR_3" in w for w in warns), warns)
 
     def test_bad_config(self):
-        raw = json.loads((HERE / "config.json").read_text())
+        raw = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
         changes = [{"marker_size_mm": 0}, {"x_sign": 2}, {"dictionary": "DICT_NOPE"},
                    {"targets": {"BASE": 0}}, {"sharpness_low": 999}]
         for c in changes:
             with tempfile.TemporaryDirectory() as d:
                 p = Path(d) / "c.json"
-                p.write_text(json.dumps({**raw, **c}))
+                p.write_text(json.dumps({**raw, **c}), encoding="utf-8")
                 with self.assertRaises(core.SetupError):
                     core.load_config(p)
 
@@ -279,10 +280,10 @@ class EndToEnd(unittest.TestCase):
                     self.assertEqual(track.main(argv), 0)
                     with contextlib.redirect_stderr(io.StringIO()):
                         self.assertEqual(track.main(argv), 1, "must not overwrite a trial")
-                recs = [json.loads(s) for s in Path("trials/t/measurements.jsonl").read_text().splitlines()]
-                with open("trials/t/measurements.csv", newline="") as f:
+                recs = [json.loads(s) for s in Path("trials/t/measurements.jsonl").read_text(encoding="utf-8").splitlines()]
+                with open("trials/t/measurements.csv", newline="", encoding="utf-8") as f:
                     rows = list(csv.DictReader(f))
-                events = [json.loads(s) for s in Path("trials/t/events.jsonl").read_text().splitlines()]
+                events = [json.loads(s) for s in Path("trials/t/events.jsonl").read_text(encoding="utf-8").splitlines()]
             finally:
                 os.chdir(old)
         self.assertEqual(len(recs), int((syn.STILL_S + syn.MOVE_S) * syn.FPS) - 30)
@@ -321,6 +322,107 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual([(e["type"], e["id"]) for e in events],
                          [("marker_lost", 23), ("marker_recovered", 23),
                           ("marker_lost", 1), ("marker_recovered", 1)])
+
+
+def quiet(fn, *a):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return fn(*a)
+
+
+def close_enough(test, got, want, path="summary"):
+    """Same keys and counts. The saved results were made on macOS; the same video decodes very
+    slightly differently on other platforms (positions differ by up to ~0.006 mm), so floats get
+    0.01 mm / 0.001 m/s2."""
+    if isinstance(want, dict):
+        test.assertEqual(sorted(got), sorted(want), path)
+        for k in want:
+            close_enough(test, got[k], want[k], f"{path}.{k}")
+    elif isinstance(want, float):
+        test.assertAlmostEqual(got, want, delta=1e-3 if "m_s2" in path else 1e-2, msg=path)
+    else:
+        test.assertEqual(got, want, path)
+
+
+class Batch(unittest.TestCase):
+    def test_find_videos(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            vids, dl = d / "videos", d / "Downloads"
+            vids.mkdir()
+            dl.mkdir()
+            self.assertEqual(batch.find_videos([], vids, dl), [])
+            (dl / "B_Module3.MOV").write_bytes(b"")
+            self.assertEqual(batch.find_videos([], vids, dl), [dl / "B_Module3.MOV"], "falls back")
+            for n in ("Z_Module3.MOV", "A_Module3.MOV", "other.MOV"):
+                (vids / n).write_bytes(b"")
+            self.assertEqual(batch.find_videos([], vids, dl),
+                             [vids / "A_Module3.MOV", vids / "Z_Module3.MOV"], "sorted, own folder first")
+            given = [str(d / "x.mov"), str(vids / "other.MOV")]
+            self.assertEqual(batch.find_videos(given, vids, dl), [Path(p) for p in given], "kept as given")
+
+    def test_batch_runs_each_video_and_keeps_going(self):
+        old = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                quiet(syn.main)
+                Path("broken.mp4").write_bytes(b"not a video")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    code = batch.main(["synthetic.mp4", "missing.mp4", "broken.mp4",
+                                       "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                                       "--stamp", "s", "--no-video"])
+                self.assertEqual(code, 1, "a failed video makes the exit code non-zero")
+                trial = Path("trials/synthetic_s")
+                for f in ("summary.json", "measurements.csv", "plot.png", "plot_displacement.png"):
+                    self.assertTrue((trial / f).is_file(), f)
+                self.assertFalse((trial / "annotated.mp4").exists(), "--no-video")
+                text = out.getvalue()
+                self.assertIn("Skipped (not found)", text)
+                self.assertIn("FAILED", text)
+                self.assertIn(str(trial / "summary.json"), text, "paths are printed, nothing is opened")
+                quiet(track.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                                   "--no-window", "--trial-id", "direct"])
+                load = lambda p: json.loads(Path(p).read_text(encoding="utf-8"))
+                self.assertEqual(load(trial / "summary.json"), load("trials/direct/summary.json"))
+
+                self.assertEqual(quiet(batch.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM),
+                                                    "--zero-at", "0", "--stamp", "v"]), 0)
+                self.assertTrue(Path("trials/synthetic_v/annotated.mp4").is_file(), "video by default")
+                self.assertEqual(quiet(batch.main, ["missing.mp4"]), 1, "nothing processed")
+            finally:
+                os.chdir(old)
+
+    def test_real_video_matches_saved_result(self):
+        name = "Durgun_Module3"
+        with tempfile.TemporaryDirectory() as d:
+            code = quiet(batch.main, [str(HERE / "videos" / f"{name}.MOV"), "--ref-mm", "299",
+                                      "--zero-at", "1", "--out", d, "--stamp", "x", "--no-video"])
+            self.assertEqual(code, 0)
+            got = json.loads((Path(d) / f"{name}_x" / "summary.json").read_text(encoding="utf-8"))
+        want = json.loads((HERE / "results" / name / "summary.json").read_text(encoding="utf-8"))
+        close_enough(self, got, want)
+
+
+class Portability(unittest.TestCase):
+    """The code must run unchanged on macOS (the presentation laptop) and Windows."""
+
+    def test_no_platform_specific_calls(self):
+        banned = ["os.startfile", "os.system", "shell=True", "subprocess.call(\"", "\"open\"", "'open'",
+                  "\"start\"", "/bin/", ".venv/bin", ".venv\\\\Scripts", "/tmp/"]
+        for f in sorted(HERE.glob("*.py")):
+            if f.name == Path(__file__).name:
+                continue
+            src = f.read_text(encoding="utf-8")
+            for b in banned:
+                self.assertNotIn(b, src, f"{f.name} uses {b}")
+
+    def test_text_files_opened_with_encoding(self):
+        import re
+        for f in sorted(HERE.glob("*.py")):
+            for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                if re.search(r"(\bopen\(|\.read_text\(|\.write_text\()", line) and "encoding=" not in line:
+                    self.fail(f"{f.name}:{i} opens a text file without encoding=")
 
 
 if __name__ == "__main__":

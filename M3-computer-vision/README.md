@@ -35,20 +35,37 @@ Acceleration from a camera is not the same as an accelerometer reading. Compare 
 FLOOR_3 with FLOOR_3), or tape a phone running an accelerometer app (e.g. phyphox) to
 the moving part as a reference.
 
-## Setup (macOS / Linux, Python 3.9 or newer)
+## Setup
+
+The code runs unchanged on macOS (the presentation laptop) and Windows. Python 3.12 is the tested
+version; the tests run on both systems in GitHub Actions (`.github/workflows/m3-tests.yml`) whenever
+this folder changes.
+
+macOS (main target):
 
     cd M3-computer-vision
     python3 -m venv .venv
-    source .venv/bin/activate
-    pip install -r requirements.txt
+    .venv/bin/python -m pip install -r requirements.txt
+    .venv/bin/python -m unittest -v
 
-On Windows activate with `.venv\Scripts\activate`.
+Windows (development):
+
+    cd M3-computer-vision
+    py -3.12 -m venv .venv
+    .venv\Scripts\python -m pip install -r requirements.txt
+    .venv\Scripts\python -m unittest -v
+
+The commands below are written as `python ...`. Either activate the environment first
+(`source .venv/bin/activate` on macOS, `.venv\Scripts\activate` on Windows) or type the full path
+(`.venv/bin/python` or `.venv\Scripts\python`).
 
 ## Try it without hardware
 
     python synthetic.py
     python track.py synthetic.mp4 --ref-mm 440 --zero-at 0
     python -m unittest -v
+
+Add `--no-window` (it then needs `--zero-at`) to run without a window.
 
 ## Plot a run
 
@@ -57,8 +74,21 @@ On Windows activate with `.venv\Scripts\activate`.
 Writes `plot.png` (acceleration) and `plot_displacement.png` into the trial folder, and prints the peak
 and RMS acceleration and the median position of every still period of 1 s or more.
 
-To do several videos in one go (annotated video, data and plots): `./make_annotated.sh` (every
-`*_Module3.MOV` in `videos/`, else in `~/Downloads`) or `./make_annotated.sh path/to/video.MOV`.
+## Several videos in one go
+
+    python batch.py                              every *_Module3.MOV in videos/ (else in ~/Downloads)
+    python batch.py path/to/a.MOV path/to/b.MOV  only these
+    python batch.py --ref-mm 299 --zero-at 1     the defaults; change them for another setup
+
+For each video it writes the data, the plots and `annotated.mp4` into `trials/<video name>_<date-time>/`
+(`--no-video` skips the annotated video, `--out` changes the folder). A video that fails does not stop
+the others. At the end it prints the paths of what it made. On macOS `./make_annotated.sh` still works
+and calls `batch.py`.
+
+`results/` was made on macOS. On Windows the same video decodes very slightly differently: positions
+differ from `results/` by up to about 0.006 mm. For the still and marker-loss videos every count is the
+same; in the two moving videos one or two borderline frames per target land on the other side of a
+validity limit, which also changes the acceleration of the frames around them.
 
 ## Use it with a phone video
 
