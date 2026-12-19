@@ -102,14 +102,21 @@ def detect(gray, detector, cfg, lens=None):  # F08 + F09 (+ the lens correction 
     return out
 
 
-def _confidence(gray, c, edges, cfg):
-    """Heuristic 0..1 from sharpness and squareness. It is NOT a probability."""
+def marker_sharpness(gray, c):
+    """Variance of the Laplacian inside the box around corners c; None if the box leaves the image."""
     h, w = gray.shape
     x0, y0 = np.floor(c.min(axis=0)).astype(int)
     x1, y1 = np.ceil(c.max(axis=0)).astype(int) + 1
     if x0 < 0 or y0 < 0 or x1 > w or y1 > h:
+        return None
+    return float(cv2.Laplacian(gray[y0:y1, x0:x1], cv2.CV_64F).var())
+
+
+def _confidence(gray, c, edges, cfg):
+    """Heuristic 0..1 from sharpness and squareness. It is NOT a probability."""
+    sharp = marker_sharpness(gray, c)
+    if sharp is None:
         return 0.0
-    sharp = cv2.Laplacian(gray[y0:y1, x0:x1], cv2.CV_64F).var()
     low, high = cfg["sharpness_low"], cfg["sharpness_high"]
     return float(min(np.clip((sharp - low) / (high - low), 0, 1), edges.min() / edges.max()))
 

@@ -19,12 +19,14 @@ import numpy as np
 
 import batch
 import calibrate
+import check_video
 import core
 import lens
 import make_board
 import make_examples
 import mock_records
 import publish
+import quality
 import run_live_demo
 import sources
 import synthetic as syn
@@ -2185,6 +2187,150 @@ class LensCommands(unittest.TestCase):
         self.assertIn("800x600", err.getvalue())
         self.assertIn("Cannot read calibration", err.getvalue())
         self.assertFalse(Path("trials/small").exists(), "nothing is written when the size does not match")
+
+
+def moving_scene(cfg, t, exposure=0.0, amp_px=30, freq_hz=2.0, hide=(), sub=8):
+    """The synthetic scene with every target swinging amp_px at freq_hz; with an exposure (s), each
+    frame is the mean of `sub` instants across it, as a camera blurs a moving marker."""
+    times = [t] if exposure == 0 else [t + exposure * (k / (sub - 1) - 0.5) for k in range(sub)]
+    total = 0.0
+    for tt in times:
+        dx = amp_px * math.sin(2 * math.pi * freq_hz * tt)
+        pos = {n: (u + (dx if n in cfg["targets"] else 0), v) for n, (u, v) in syn.HOME.items() if n not in hide}
+        total = total + syn.render(cfg, pos).astype(float)
+    return np.clip(total / len(times), 0, 255).astype(np.uint8)
+
+
+class CaptureCheck(unittest.TestCase):
+    """check_video.py / quality.py: is a recording good enough to measure acceleration?"""
+
+    def setUp(self):
+        self.cfg = core.load_config(HERE / "config.json")
+        self.detector = core.make_detector(self.cfg)
+
+    def check(self, images, fps=30.0, numbers=None, times=None):
+        c = quality.CaptureCheck(self.cfg, fps)
+        for j, g in enumerate(images):
+            n = j if numbers is None else numbers[j]
+            c.add(n, n * 1000 / fps if times is None else times[j], g, core.detect(g, self.detector, self.cfg))
+        return c.report()
+
+    def test_still_video_is_suitable_and_fast_video_is_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            got = {}
+            for name in ("Durgun_Module3", "Hizli_Hareket_Module3"):
+                out = Path(d) / f"{name}.json"
+                code = quiet(check_video.main, [str(HERE / "videos" / f"{name}.MOV"), "--json", str(out)])
+                got[name] = (code, json.loads(out.read_text(encoding="utf-8")))
+        code, still = got["Durgun_Module3"]
+        self.assertEqual((code, still["suitable"], still["problems"]), (0, True, []))
+        self.assertEqual(still["timing"]["frames_missing"], 0)
+        self.assertAlmostEqual(still["timing"]["fps"], 30.0, places=2)
+        self.assertTrue(any("60 fps" in n for n in still["notes"]), "30 fps: 60 fps is recommended")
+        for name, t in still["targets"].items():
+            self.assertEqual((t["acceleration_usable"], t["lost_frames"]), (1.0, {}), name)
+        self.assertEqual(still["worst_moments"], [])
+        code, fast = got["Hizli_Hareket_Module3"]
+        self.assertEqual((code, fast["suitable"]), (2, False))
+        for name, t in fast["targets"].items():
+            self.assertLess(t["acceleration_usable"], quality.MIN_USABLE, name)
+            self.assertIn("blur", t["lost_frames"], name)
+        self.assertGreater(fast["markers"]["BASE"]["soft"], 0.1, "blurred while it moves")
+        self.assertEqual(fast["markers"]["REF_LEFT"]["soft"], 0.0, "references stay still and sharp")
+        # A hand covers BASE for about 2.5 s at 5-7 s (seen in the video): hidden, not blur.
+        self.assertGreater(fast["targets"]["BASE"]["lost_frames"]["hidden"], 60)
+        self.assertEqual(len(fast["worst_moments"]), quality.WORST)
+        self.assertEqual(fast["worst_moments"][0]["markers"]["BASE"], "hidden")
+        self.assertLessEqual(fast["worst_moments"][0]["start_s"], 5.0)
+
+    def test_synthetic_motion_blur_is_caught(self):
+        frames = [j / 30 for j in range(60)]
+        sharp = self.check([moving_scene(self.cfg, t) for t in frames])
+        self.assertTrue(sharp["suitable"], sharp["problems"])
+        blurred = self.check([moving_scene(self.cfg, t, exposure=1 / 30) for t in frames])
+        self.assertFalse(blurred["suitable"])
+        self.assertEqual(len(blurred["problems"]), 4, blurred["problems"])
+        for p in blurred["problems"]:
+            self.assertIn("Most lost frames: blur", p)
+            self.assertIn("shorter exposure", p)
+        for name, t in blurred["targets"].items():
+            self.assertLess(t["acceleration_usable"], quality.MIN_USABLE, name)
+            self.assertEqual(list(t["lost_frames"]), ["blur"], name)
+            self.assertGreater(blurred["markers"][name]["soft"], 0.3, name)
+        for name in self.cfg["references"]:
+            self.assertEqual(blurred["markers"][name]["soft"], 0.0, name)
+        self.assertTrue(blurred["worst_moments"])
+
+    def test_hidden_marker_and_hidden_reference(self):
+        still = syn.render(self.cfg, syn.HOME)
+        no_f3 = syn.render(self.cfg, {n: p for n, p in syn.HOME.items() if n != "FLOOR_3"})
+        no_ref = syn.render(self.cfg, {n: p for n, p in syn.HOME.items() if n != "REF_RIGHT"})
+        images = [no_f3 if 20 <= j < 30 else no_ref if 45 <= j < 47 else still for j in range(60)]
+        r = self.check(images)
+        f3 = r["targets"]["FLOOR_3"]
+        self.assertEqual(f3["lost_frames"], {"hidden": 10, "reference": 2})
+        self.assertEqual(f3["position_usable"], round(48 / 60, 4))
+        # 10 hidden frames remove 10 + 2 x 3 accelerations, the reference loss 2 + 2 x 3 (window 7 frames)
+        self.assertEqual(f3["acceleration_usable"], round((54 - 16 - 8) / 54, 4))
+        self.assertEqual(r["targets"]["BASE"]["lost_frames"], {"reference": 2})
+        self.assertEqual(r["targets"]["BASE"]["acceleration_usable"], round(46 / 54, 4))
+        self.assertFalse(r["suitable"])
+        self.assertTrue(any(p.startswith("FLOOR_3:") and "hidden" in p for p in r["problems"]), r["problems"])
+        worst = r["worst_moments"]
+        self.assertEqual((worst[0]["frames"], worst[0]["markers"]), ([20, 29], {"FLOOR_3": "hidden"}))
+        self.assertEqual(worst[1]["frames"], [45, 46])
+        self.assertEqual(worst[1]["markers"], {"REF_RIGHT": "hidden"})
+        self.assertEqual(r["markers"]["FLOOR_3"]["found"], round(50 / 60, 4))
+
+        never = self.check([no_f3] * 12)
+        self.assertTrue(any("FLOOR_3 (ID 23) was never found" in p for p in never["problems"]), never["problems"])
+        short = self.check([still] * 5)
+        self.assertFalse(short["suitable"])
+        self.assertIn("too short", short["problems"][0])
+
+    def test_frame_rate_and_timing(self):
+        still = syn.render(self.cfg, syn.HOME)
+        r = self.check([still] * 120, fps=60.0)
+        self.assertEqual((r["suitable"], r["notes"]), (True, []))
+        self.assertEqual(r["timing"]["fps"], 60.0)
+
+        slow = self.check([still] * 30, fps=15.0)
+        self.assertTrue(any("too low" in p for p in slow["problems"]), slow["problems"])
+
+        # 3 frames missing (numbers 40-42) and 3 uneven steps among 100 frames
+        numbers = [j for j in range(103) if not 40 <= j <= 42]
+        times = [n * 1000 / 30 + (12.0 if n in (10, 60, 80) else 0.0) for n in numbers]
+        r = self.check([still] * 100, numbers=numbers, times=times)
+        t = r["timing"]
+        self.assertEqual((t["frames_missing"], t["irregular_steps"]), (3, 6))
+        self.assertTrue(any("Frame times are uneven" in p for p in r["problems"]), r["problems"])
+        # the missing frames are a gap: accelerations within 3 frames of it are lost
+        self.assertEqual(r["targets"]["BASE"]["acceleration_usable"], round((97 - 6 - 3) / 97, 4))
+        c, det = quality.CaptureCheck(self.cfg, 30), core.detect(still, self.detector, self.cfg)
+        c.add(5, 0.0, still, det)
+        with self.assertRaises(ValueError):
+            c.add(5, 33.3, still, det)
+
+    def test_camera_check(self):
+        cam = FakeCamera(still_images(40), fps=30.0)
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "check.json"
+            with mock.patch.object(sources, "open_capture", lambda index, api: cam):
+                code = quiet(check_video.main, ["--camera", "1", "--seconds", "30", "--json", str(out)])
+            r = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(code, 0, r["problems"])
+        self.assertEqual(r["frames"], 39, "the frame read at opening only checks the camera")
+        self.assertEqual(r["timing"]["basis"], "host_clock_fitted")
+        self.assertEqual((r["timing"]["frames_missing"], r["timing"]["frames_dropped"]), (0, 0))
+        self.assertIn("stamp_lateness_ms", r["timing"])
+        self.assertEqual(r["source"]["camera"]["index"], 1)
+        self.assertTrue(cam.released)
+
+    def test_argument_errors(self):
+        for argv in ([], ["a.mp4", "--camera", "0"], ["a.mp4", "--width", "640"],
+                     ["--camera", "0", "--assume-fps", "30"], ["--camera", "0", "--seconds", "0"],
+                     [str(HERE / "missing.mp4")]):
+            self.assertEqual(quiet(check_video.main, argv), 1, argv)
 
 
 class Portability(unittest.TestCase):
