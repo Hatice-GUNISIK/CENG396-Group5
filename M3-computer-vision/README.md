@@ -1,6 +1,6 @@
 # Strata Module 3: marker acceleration from a camera, demonstration version
 
-Reads a recorded video, finds six ArUco markers, tracks each target's horizontal position, and
+Reads a recorded video or a live camera, finds six ArUco markers, tracks each target's horizontal position, and
 **calculates its acceleration (m/s²)** from that position. Displacement (mm) is still saved, as the
 step the acceleration is calculated from.
 **Status: working demonstration. Accuracy on real hardware has not been measured.**
@@ -124,8 +124,54 @@ first, then the mock:
     cd M3-computer-vision                # second terminal, from the repository root
     python mock_records.py --duration 300 --lose FLOOR_3:20:22 --publish 127.0.0.1:5003 --wait-for-client
 
+or, for real measurements from a recorded video arriving as if from a camera (see the next section):
+
+    python track.py --simulate-live videos/Kat_Kaybi_Module3.MOV --ref-mm 299 --zero-at 1 --no-window --publish 127.0.0.1:5003 --wait-for-client
+
 Module 4 shows the stream as unsynchronized (no clock map is agreed yet for live Module 3 data) and plots
 it on Module 3's own time axis.
+
+## Live camera, and a recorded video played as if live (F05, F06, F18)
+
+    python track.py --list-cameras                                  which camera index is which
+    python track.py --camera 0 --ref-mm D                           live; press Z while still, Q to stop
+    python track.py --camera 0 --ref-mm D --zero-at 2 --no-window   no window; Ctrl+C stops
+    python track.py --simulate-live my_video.mov --ref-mm D --zero-at 1 --no-window
+
+`--simulate-live VIDEO` plays a recorded video in real time, at its own frame times, and measures it
+exactly like a camera: frames are stamped when they are delivered, a capture thread feeds the
+measurement, and the same raw recording is kept. It tries the whole live path (including Module 4 over
+TCP) without a camera. On `Bilinen_Hareket_Module3.MOV` it gives the same `x_mm` for every frame as the
+recorded-video path; the acceleration differs slightly where a frame was delivered late (on the
+development PC frames came 0.4 ms late at the median and 1.7 ms at the 99th percentile, with one 33 ms
+stall, which changed the acceleration around it by up to 0.18 m/s²).
+
+The camera backend follows the system (macOS: AVFoundation, which also shows an iPhone through Continuity
+Camera; Windows: DirectShow); change it with `--backend`. `--width`, `--height` and `--fps` ask the camera
+for a format; `metadata.json` records what was asked and what the camera really gave (size from the
+frames themselves), and a difference is printed as a warning. If the camera does not open, the message says
+where to allow camera access (macOS: System Settings > Privacy & Security > Camera, for Terminal or VS Code).
+
+Timing of a live trial: `timing_basis` is `host_clock`; `source_t_ms` (and `t_ms`) are milliseconds since
+the first frame on the computer's monotonic clock. The wall-clock time of every frame is kept in
+`raw_timestamps.csv` (`capture_unix_ms`), and `metadata.json` > `source` > `origin_unix_ms` is the
+wall-clock time of the first frame, for matching with other modules on the same computer. The measurement
+record itself is unchanged (no new field).
+
+If the measurement cannot keep up with the frame rate, the oldest waiting frame is dropped (as a camera
+would lose it), a warning is printed and `summary.json` > `source` counts it (`frames_captured`,
+`frames_measured`, `frames_dropped`, `capture_fps`). A live trial cannot be paused.
+
+Raw recording: unless `--no-raw` is given, every captured frame is also written to the trial folder as
+`raw.avi` (MJPEG, quality 95; about 7.7 MB/s for 1080p at 30 fps, so about 0.5 GB per minute) and
+`raw_timestamps.csv` (`raw_frame`, `video_frame`, `source_t_ms`, `capture_unix_ms`). It starts before the
+zero, so it is kept even if no zero was taken. Measure it again, for example with other settings:
+
+    python track.py trials/<trial_id>/raw.avi --timestamps trials/<trial_id>/raw_timestamps.csv --ref-mm D --zero-at 2 --no-window
+
+This gives back the same frame numbers and times as the live trial. MJPEG is not lossless: on
+`Bilinen_Hareket_Module3.MOV` the positions came back within 0.015 mm and one marker value in 4612 changed
+validity.
 
 ## Plot a run
 
@@ -174,11 +220,16 @@ marker plane); `--mm-per-px 0.5`. Other options: `python track.py --help`.
 | `measurements.csv` | one row per frame: per target `ax_m_s2`, `accel_reason`, `vx_mm_s`, `x_mm`, `valid`, `confidence`, `reason`; an invalid value is an **empty cell** |
 | `measurements.jsonl` | same data in the documented schema; each marker has `ax_m_s2`, `vx_mm_s`, `accel_valid`, `accel_reason` next to `x_mm`; invalid is `null` |
 | `events.jsonl` | `marker_lost` after 3 bad frames in a row, `marker_recovered` on return |
-| `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions |
-| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings`; with `--publish`, the TCP counters under `publish` |
+| `metadata.json` | scale, zero, stationary noise, acceleration method, frequency response and expected noise, warnings, settings, versions; for a live trial (or `--timestamps`) also `source`: kind, camera format asked for and received, `origin_unix_ms` |
+| `summary.json` | per target: acceleration valid/invalid, min, max, peak and RMS; displacement valid/invalid and range; `dominant_frequency` (`hz`, `amplitude_mm`, `segment_s`, `accel_gain`, `reason`); `warnings`; for a live trial the frame counters under `source` (with the raw recording's under `source.raw`); with `--publish`, the TCP counters under `publish` |
+| `raw.avi`, `raw_timestamps.csv` | live trials only (not with `--no-raw`): every captured frame and its times |
 | `annotated.mp4` | only with `--save-video`; shows each target's acceleration and position |
 | `plot.png`, `plot_displacement.png` | after `python plot.py trials/<trial_id>` |
 
+`timing_basis`: `video_timestamps` (from the file), `declared_constant_fps` (`--assume-fps`, and mock
+records), `host_clock` (live, or a raw recording measured again with `--timestamps`).
+`stop_reason`: `end_of_video`, `user_stop` (Q or Ctrl+C), `camera_stopped` (no frames from the camera),
+or `error: ...`.
 Acceleration reasons: `ok`, `gap_in_window`, `edge`, `too_few_points`.
 Main frequency reasons: `ok`, `no_valid_data`, `too_short` (longest valid stretch under 2 s), `no_motion`
 (under 1 mm peak to peak); `hz` is then `null`.
@@ -197,4 +248,5 @@ Sharpness limits (10 / 50) were set from the first phone pilot video and are sti
 
 ## Not in this version
 
-Live camera, lens-distortion correction (F02/F03) and raw-video sidecar (F18).
+Lens-distortion correction (F02/F03). The live camera path has been tried with a stand-in camera in the
+tests and with `--simulate-live`, not yet with the presentation camera (an iPhone on a Mac).

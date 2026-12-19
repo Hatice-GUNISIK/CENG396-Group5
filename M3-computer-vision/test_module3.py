@@ -20,6 +20,7 @@ import batch
 import core
 import mock_records
 import publish
+import sources
 import synthetic as syn
 import track
 
@@ -1055,6 +1056,366 @@ class Batch(unittest.TestCase):
             got = json.loads((Path(d) / name / "summary.json").read_text(encoding="utf-8"))
         want = json.loads((saved / "summary.json").read_text(encoding="utf-8"))
         close_enough(self, got, want)
+
+
+def still_images(n):
+    """n frames of the synthetic scene with every marker at home (enough for a zero)."""
+    cfg = core.load_config(HERE / "config.json")
+    img = cv2.cvtColor(syn.render(cfg, syn.HOME), cv2.COLOR_GRAY2BGR)
+    return [img.copy() for _ in range(n)]
+
+
+def write_clip(path, images, fps=30.0):
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps,
+                          (images[0].shape[1], images[0].shape[0]))
+    for im in images:
+        out.write(im)
+    out.release()
+
+
+class FakeCamera:
+    """Stands in for cv2.VideoCapture(index, backend): serves the given images, one every 1/fps s
+    when paced, then reports a failed read, as an unplugged camera does."""
+
+    def __init__(self, images, fps=30.0, opened=True, pace=True):
+        self.images, self.fps, self.opened, self.pace = list(images), fps, opened, pace
+        self.props, self.released, self.reads, self.due = {}, False, 0, None
+
+    def isOpened(self):
+        return self.opened
+
+    def set(self, prop, value):
+        self.props[prop] = value
+        return True
+
+    def get(self, prop):
+        return self.fps if prop == cv2.CAP_PROP_FPS else self.props.get(prop, 0.0)
+
+    def read(self):
+        self.reads += 1
+        if self.pace:
+            self.due = (self.due or time.perf_counter()) + 1 / self.fps
+            time.sleep(max(0.0, self.due - time.perf_counter()))
+        if not self.images:
+            return False, None
+        return True, self.images.pop(0)
+
+    def release(self):
+        self.released = True
+
+
+class Sources(unittest.TestCase):
+    """Frame sources: a file, a camera and a file played back as if live all give the same Frames."""
+
+    def in_temp_dir(self):
+        old = os.getcwd()
+        d = tempfile.TemporaryDirectory()
+        os.chdir(d.name)
+        self.addCleanup(d.cleanup)
+        self.addCleanup(os.chdir, old)
+        return Path(d.name)
+
+    def test_file_source_gives_file_times(self):
+        self.in_temp_dir()
+        write_clip("clip.mp4", still_images(12))
+        with sources.VideoFileSource("clip.mp4") as src:
+            got = [(f.video_frame, f.t_ms, f.capture_unix_ms) for f in src]
+            self.assertEqual((src.live, src.timing_basis, src.nominal_fps), (False, "video_timestamps", 30.0))
+        self.assertEqual([g[0] for g in got], list(range(12)))
+        for k, t, unix in got:
+            self.assertAlmostEqual(t, k * 1000 / 30, delta=0.5)
+            self.assertIsNone(unix)
+        with sources.VideoFileSource("clip.mp4", assume_fps=25) as src:
+            self.assertEqual([f.t_ms for f in src][:3], [0.0, 40.0, 80.0])
+            self.assertEqual(src.timing_basis, "declared_constant_fps")
+        with self.assertRaises(core.SetupError):
+            sources.VideoFileSource("missing.mp4")
+
+    def test_default_backend_follows_the_system(self):
+        self.assertEqual(sources.default_backend("darwin"), "avfoundation")
+        self.assertEqual(sources.default_backend("win32"), "dshow")
+        self.assertEqual(sources.default_backend("linux"), "any")
+        self.assertEqual(sources.BACKENDS["avfoundation"], cv2.CAP_AVFOUNDATION)
+
+    def test_camera_asks_for_settings_and_reports_what_it_got(self):
+        cam = FakeCamera(still_images(6), fps=60.0)
+        opened = []
+
+        def open_capture(index, api):
+            opened.append((index, api))
+            return cam
+
+        with mock.patch.object(sources, "open_capture", open_capture):
+            src = sources.CameraSource(2, backend="msmf", width=1920, height=1080, fps=60)
+        self.addCleanup(src.close)
+        self.assertEqual(opened, [(2, cv2.CAP_MSMF)])
+        self.assertEqual((cam.props[cv2.CAP_PROP_FRAME_WIDTH], cam.props[cv2.CAP_PROP_FRAME_HEIGHT],
+                          cam.props[cv2.CAP_PROP_FPS]), (1920, 1080, 60))
+        info = src.info()
+        self.assertEqual((info["kind"], info["backend"], info["index"]), ("camera", "msmf", 2))
+        self.assertEqual(info["requested"], {"width": 1920, "height": 1080, "fps": 60})
+        self.assertEqual(info["actual"], {"width": syn.W, "height": syn.H, "fps": 60.0}, "from the frame itself")
+        self.assertEqual((src.live, src.timing_basis, src.nominal_fps), (True, "host_clock", 60.0))
+        before = time.time() * 1000
+        frames = list(src)
+        after = time.time() * 1000
+        self.assertEqual([f.video_frame for f in frames], list(range(5)),
+                         "the frame read at opening only checks the camera")
+        self.assertEqual(frames[0].t_ms, 0.0, "host time counts from the first frame")
+        steps = np.diff([f.t_ms for f in frames])
+        self.assertTrue(all(s > 0 for s in steps), steps)
+        self.assertAlmostEqual((frames[-1].t_ms - frames[0].t_ms) / 4, 1000 / 60, delta=8, msg=steps)
+        for f in frames:
+            self.assertGreaterEqual(f.capture_unix_ms, before - 1)
+            self.assertLessEqual(f.capture_unix_ms, after + 1)
+            self.assertAlmostEqual(f.capture_unix_ms - f.t_ms, frames[0].capture_unix_ms, delta=0.01)
+            self.assertEqual(f.t_ms, round(f.t_ms, 3), "stamped to 0.001 ms, as raw_timestamps.csv keeps it")
+        self.assertEqual(src.end_reason, "camera_stopped")
+        stats = src.stats()
+        self.assertEqual((stats["frames_captured"], stats["frames_measured"], stats["frames_dropped"]), (5, 5, 0))
+        src.close()
+        self.assertTrue(cam.released)
+
+    def test_camera_that_does_not_open_explains_why(self):
+        for platform_name, hint in (("darwin", "Privacy & Security > Camera"), ("win32", "Privacy & security > Camera")):
+            for cam in (FakeCamera([], opened=False), FakeCamera([], pace=False)):
+                with self.subTest(platform_name, opened=cam.opened), \
+                        mock.patch.object(sources, "open_capture", lambda i, api, cam=cam: cam), \
+                        mock.patch.object(sources.sys, "platform", platform_name), \
+                        self.assertRaises(core.SetupError) as e:
+                    sources.CameraSource(1)
+                self.assertIn("camera 1", str(e.exception))
+                self.assertIn(hint, str(e.exception))
+                self.assertTrue(cam.released)
+        with self.assertRaises(core.SetupError):
+            sources.CameraSource(0, backend="nope")
+
+    def test_slow_measurement_drops_the_oldest_frames_and_counts_them(self):
+        cam = FakeCamera(still_images(41), pace=False)
+        with mock.patch.object(sources, "open_capture", lambda i, api: cam):
+            src = sources.CameraSource(0, queue_size=4)
+        self.addCleanup(src.close)
+        src.start()               # the measurement takes nothing until the camera has delivered all
+        wait_until(self, lambda: src.stats()["frames_captured"] == 40, "the camera to deliver every frame")
+        got = list(src)
+        stats = src.stats()
+        self.assertEqual([f.video_frame for f in got], [36, 37, 38, 39], "the newest frames are kept")
+        self.assertEqual((stats["frames_captured"], stats["frames_measured"], stats["frames_dropped"]), (40, 4, 36))
+
+    def test_list_cameras(self):
+        cams = {0: FakeCamera(still_images(1), fps=30.0, pace=False), 2: FakeCamera(still_images(1), fps=0.0, pace=False),
+                3: FakeCamera([], pace=False)}
+        with mock.patch.object(sources, "open_capture",
+                               lambda i, api: cams.get(i, FakeCamera([], opened=False))):
+            found = sources.list_cameras("dshow", max_index=5)
+        self.assertEqual(found, [{"index": 0, "width": syn.W, "height": syn.H, "fps": 30.0},
+                                 {"index": 2, "width": syn.W, "height": syn.H, "fps": None}],
+                         "a camera that opens but gives no frame is not listed")
+        self.assertTrue(all(c.released for c in cams.values()))
+
+    def test_live_replay_runs_in_real_time_on_the_host_clock(self):
+        self.in_temp_dir()
+        write_clip("clip.mp4", still_images(15))
+        start = time.perf_counter()
+        with sources.LiveReplaySource("clip.mp4") as src:
+            frames = list(src)
+            stats = src.stats()
+            info = src.info()
+        elapsed = time.perf_counter() - start
+        self.assertGreaterEqual(elapsed, 14 / 30 - 0.01, "frame 14 is due 0.467 s after frame 0")
+        self.assertEqual([f.video_frame for f in frames], list(range(15)))
+        self.assertEqual(frames[0].t_ms, 0.0)
+        for f in frames:     # a busy computer may deliver a frame late, never early
+            self.assertGreaterEqual(f.t_ms, f.video_frame * 1000 / 30 - 2, "never before its time in the file")
+            self.assertLess(f.t_ms, f.video_frame * 1000 / 30 + 250)
+        self.assertEqual((info["kind"], info["video"]), ("simulated_live", str(Path("clip.mp4").resolve())))
+        self.assertEqual((stats["frames_captured"], stats["frames_dropped"]), (15, 0))
+
+    def test_raw_recording_reads_back_with_its_timestamps(self):
+        d = self.in_temp_dir() / "ölçüm_ş"     # a non-ASCII folder, as on the development PC
+        d.mkdir()
+        images = still_images(10)
+        raw = sources.RawRecorder(d, 30.0)
+        cam = FakeCamera([images[0]] + images, pace=True)
+        with mock.patch.object(sources, "open_capture", lambda i, api: cam):
+            src = sources.CameraSource(0, raw=raw)
+        with src:
+            frames = list(src)
+        stats = raw.stats()
+        self.assertEqual((stats["frames_written"], stats["frames_dropped"], stats["error"]), (10, 0, None))
+        self.assertIn(stats["writer"], ("opencv_mjpeg", "ffmpeg_mjpeg"))
+        with open(d / "raw_timestamps.csv", newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(list(rows[0]), ["raw_frame", "video_frame", "source_t_ms", "capture_unix_ms"])
+        self.assertEqual([int(r["raw_frame"]) for r in rows], list(range(10)))
+        with sources.VideoFileSource(d / "raw.avi", timestamps=d / "raw_timestamps.csv") as again:
+            back = list(again)
+            self.assertEqual(again.timing_basis, "host_clock")
+            self.assertAlmostEqual(again.info()["origin_unix_ms"], frames[0].capture_unix_ms, delta=0.01)
+        self.assertEqual([(f.video_frame, f.t_ms, f.capture_unix_ms) for f in back],
+                         [(f.video_frame, f.t_ms, f.capture_unix_ms) for f in frames])
+        worst = max(np.abs(a.image.astype(int) - b.image.astype(int)).max() for a, b in zip(frames, back))
+        self.assertLess(worst, 40, "near-lossless (MJPEG quality 95)")
+
+    def test_timestamps_file_must_fit_the_video(self):
+        self.in_temp_dir()
+        write_clip("clip.mp4", still_images(5))
+
+        def stamps(rows, name="t.csv"):
+            with open(name, "w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(["raw_frame", "video_frame", "source_t_ms", "capture_unix_ms"])
+                w.writerows(rows)
+            return name
+
+        good = [[k, 2 * k, 33.4 * k, 1e12 + 33.4 * k] for k in range(5)]
+        with sources.VideoFileSource("clip.mp4", timestamps=stamps(good)) as src:
+            self.assertEqual([(f.video_frame, f.t_ms) for f in src], [(2 * k, 33.4 * k) for k in range(5)])
+        for what, rows in {"too few rows": good[:4], "out of order": [good[1], good[0]] + good[2:],
+                           "time goes back": good[:2] + [[2, 4, 10.0, 1e12]] + good[3:]}.items():
+            with self.subTest(what), self.assertRaises(core.SetupError):
+                with sources.VideoFileSource("clip.mp4", timestamps=stamps(rows)) as src:
+                    list(src)
+        with self.assertRaises(core.SetupError):
+            sources.VideoFileSource("clip.mp4", assume_fps=30, timestamps=stamps(good))
+
+
+class LiveTrack(unittest.TestCase):
+    """track.py with a live source: --simulate-live, --camera, raw recording and reprocessing."""
+
+    def setUp(self):
+        old = os.getcwd()
+        d = tempfile.TemporaryDirectory()
+        os.chdir(d.name)
+        self.addCleanup(d.cleanup)
+        self.addCleanup(os.chdir, old)
+
+    def load(self, trial):
+        recs = [json.loads(s) for s in Path(f"trials/{trial}/measurements.jsonl").read_text(encoding="utf-8").splitlines()]
+        meta = json.loads(Path(f"trials/{trial}/metadata.json").read_text(encoding="utf-8"))
+        summary = json.loads(Path(f"trials/{trial}/summary.json").read_text(encoding="utf-8"))
+        return recs, meta, summary
+
+    def test_simulated_live_measures_what_the_file_path_measures_and_its_raw_recording_again(self):
+        quiet(syn.main)
+        common = ["--ref-mm", str(syn.REF_MM), "--zero-at", "0", "--no-window"]
+        self.assertEqual(quiet(track.main, ["synthetic.mp4", *common, "--trial-id", "file"]), 0)
+        start = time.perf_counter()
+        self.assertEqual(quiet(track.main, ["--simulate-live", "synthetic.mp4", *common, "--trial-id", "live"]), 0)
+        self.assertGreater(time.perf_counter() - start, syn.STILL_S + syn.MOVE_S - 0.5, "played in real time")
+        file_recs, _, _ = self.load("file")
+        live_recs, meta, summary = self.load("live")
+        self.assertEqual(summary["source"]["frames_dropped"], 0, "the measurement kept up with 30 fps")
+        self.assertEqual(summary["source"]["raw"]["frames_written"], syn.FPS * (syn.STILL_S + syn.MOVE_S))
+        self.assertEqual((meta["timing_basis"], meta["source"]["kind"]), ("host_clock", "simulated_live"))
+        self.assertIn("origin_unix_ms", meta["source"])
+        self.assertEqual(len(live_recs), len(file_recs))
+        agree, diffs = [], []
+        for f, l in zip(file_recs, live_recs):
+            self.assertEqual((l["video_frame"], l["status"], l["timing_basis"]), (f["video_frame"], f["status"], "host_clock"))
+            self.assertAlmostEqual(l["source_t_ms"], f["source_t_ms"], delta=250)
+            for a, b in zip(f["markers"], l["markers"]):
+                self.assertEqual((b["x_mm"], b["valid"], b["reason"]), (a["x_mm"], a["valid"], a["reason"]),
+                                 (f["video_frame"], a["name"]))
+                # Same positions, but host frame times: a frame delivered late can move in or out
+                # of a neighbour's window, so the acceleration may differ a little around it.
+                agree.append(b["accel_valid"] == a["accel_valid"])
+                if a["accel_valid"] and b["accel_valid"]:
+                    diffs.append(abs(b["ax_m_s2"] - a["ax_m_s2"]))
+        self.assertGreater(np.mean(agree), 0.97)
+        self.assertLess(np.percentile(diffs, 90), 0.05)
+
+        self.assertEqual(quiet(track.main, ["trials/live/raw.avi", "--timestamps", "trials/live/raw_timestamps.csv",
+                                            *common, "--trial-id", "again"]), 0)
+        again, meta2, _ = self.load("again")
+        self.assertEqual(meta2["timing_basis"], "host_clock")
+        self.assertEqual(len(again), len(live_recs))
+        worst, same = 0.0, []
+        for l, a in zip(live_recs, again):    # the same frames at the same times
+            self.assertEqual((a["video_frame"], a["source_t_ms"], a["t_ms"], a["timing_basis"]),
+                             (l["video_frame"], l["source_t_ms"], l["t_ms"], l["timing_basis"]))
+            for m, n in zip(l["markers"], a["markers"]):
+                same.append((n["valid"], n["reason"]) == (m["valid"], m["reason"]))
+                if m["valid"] and n["valid"]:
+                    worst = max(worst, abs(n["x_mm"] - m["x_mm"]))
+        # raw.avi is MJPEG at quality 95, not lossless: positions move by hundredths of a mm, and a
+        # frame right at a validity limit may land on the other side.
+        self.assertLess(worst, 0.02)
+        self.assertGreater(np.mean(same), 0.995)
+
+    def test_camera_trial_with_publish(self):
+        cam = FakeCamera(still_images(46))
+        port = free_port()
+        reader = Reader(port)
+        reader.start()
+        with mock.patch.object(sources, "open_capture", lambda i, api: cam):
+            code = quiet(track.main, ["--camera", "0", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                                      "--no-window", "--trial-id", "cam", "--publish", f"127.0.0.1:{port}",
+                                      "--wait-for-client"])
+        self.assertEqual(code, 0)
+        reader.join(10)
+        recs, meta, summary = self.load("cam")
+        lines = Path("trials/cam/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(reader.lines, lines)
+        self.assertEqual(len(recs), 45 - 30, "45 frames after the check frame, 30 of them for the zero")
+        self.assertEqual({r["timing_basis"] for r in recs}, {"host_clock"})
+        self.assertEqual([r["video_frame"] for r in recs], list(range(30, 45)))
+        self.assertEqual((meta["video"], meta["source"]["kind"], meta["source"]["index"]), ("camera 0", "camera", 0))
+        self.assertEqual(summary["stop_reason"], "camera_stopped")
+        self.assertEqual(summary["source"]["frames_captured"], 45)
+        self.assertEqual(summary["source"]["raw"]["frames_written"], 45)
+        self.assertNotIn("capture_unix_ms", recs[0], "the record schema is unchanged")
+        self.assertTrue(cam.released)
+
+    def test_raw_recording_is_kept_when_no_zero_was_taken(self):
+        write_clip("clip.mp4", still_images(40))
+        code = quiet(track.main, ["--simulate-live", "clip.mp4", "--ref-mm", "440", "--zero-at", "60",
+                                  "--no-window", "--trial-id", "nozero"])
+        self.assertEqual(code, 1)
+        self.assertTrue(Path("trials/nozero/raw.avi").is_file())
+        self.assertEqual(len(Path("trials/nozero/raw_timestamps.csv").read_text(encoding="utf-8").splitlines()), 41)
+        self.assertFalse(Path("trials/nozero/measurements.jsonl").exists())
+        self.assertEqual(quiet(track.main, ["--simulate-live", "clip.mp4", "--ref-mm", "440", "--zero-at", "0",
+                                            "--no-window", "--trial-id", "noraw", "--no-raw"]), 0)
+        self.assertFalse(Path("trials/noraw/raw.avi").exists())
+        self.assertNotIn("raw", self.load("noraw")[2]["source"])
+
+    def test_ctrl_c_ends_a_trial_cleanly(self):
+        write_clip("clip.mp4", still_images(45))
+        real, calls = core.detect, []
+
+        def detect(*a):
+            calls.append(1)
+            if len(calls) == 38:
+                raise KeyboardInterrupt
+            return real(*a)
+
+        with mock.patch.object(core, "detect", detect):
+            code = quiet(track.main, ["--simulate-live", "clip.mp4", "--ref-mm", "440", "--zero-at", "0",
+                                      "--no-window", "--trial-id", "stop"])
+        self.assertEqual(code, 0)
+        recs, _, summary = self.load("stop")
+        self.assertEqual(summary["stop_reason"], "user_stop")
+        self.assertEqual(len(recs), 7, "frames measured before the stop are all written")
+
+    def test_source_options(self):
+        write_clip("clip.mp4", still_images(3))
+        bad = [[], ["clip.mp4", "--camera", "0"], ["--camera", "0", "--simulate-live", "clip.mp4"],
+               ["--camera", "0", "--timestamps", "t.csv"], ["--simulate-live", "clip.mp4", "--assume-fps", "30"],
+               ["clip.mp4", "--width", "1280"], ["clip.mp4", "--backend", "dshow"],
+               ["--simulate-live", "clip.mp4", "--ruler-mm", "100"]]
+        for argv in bad:
+            with self.subTest(argv):
+                self.assertEqual(quiet(track.main, [*argv, "--ref-mm", "440", "--zero-at", "0", "--no-window"]
+                                       if "--ruler-mm" not in argv else [*argv, "--zero-at", "0", "--no-window"]), 1)
+        self.assertFalse(Path("trials").exists(), "nothing is made for bad options")
+        out = io.StringIO()
+        with mock.patch.object(sources, "list_cameras",
+                               return_value=[{"index": 1, "width": 1920, "height": 1080, "fps": 30.0}]) as lc, \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(track.main(["--list-cameras", "--backend", "msmf"]), 0)
+        lc.assert_called_once_with("msmf")
+        self.assertIn("1920x1080", out.getvalue())
 
 
 class Portability(unittest.TestCase):
