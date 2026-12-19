@@ -49,6 +49,11 @@ jobs:
           python synthetic.py
           python track.py synthetic.mp4 --ref-mm 440 --zero-at 0 --no-window --trial-id ci
           python plot.py trials/ci
+      - name: Comparison tool on the synthetic run and a recorded one
+        run: |
+          python compare.py sine trials/ci
+          python compare.py position trials/ci synthetic_truth.csv --column BASE --m3-time source_t_ms
+          python compare.py rigid results/Bilinen_Hareket_Module3 --out compare-out
       - name: Capture check of a recorded video
         run: python check_video.py videos/Durgun_Module3.MOV --json check.json
       - name: Lens calibration end to end

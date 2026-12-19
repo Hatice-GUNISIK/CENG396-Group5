@@ -20,6 +20,8 @@ import numpy as np
 import batch
 import calibrate
 import check_video
+import compare
+import comparison
 import core
 import lens
 import make_board
@@ -2340,6 +2342,388 @@ class CaptureCheck(unittest.TestCase):
                      ["--camera", "0", "--assume-fps", "30"], ["--camera", "0", "--seconds", "0"],
                      [str(HERE / "missing.mp4")]):
             self.assertEqual(quiet(check_video.main, argv), 1, argv)
+
+
+def _signal(t):
+    """A smooth, non-periodic test acceleration (m/s2)."""
+    return (0.8 * np.sin(2 * np.pi * 0.7 * t) + 0.5 * np.sin(2 * np.pi * 1.9 * t + 1)
+            + 0.3 * np.sin(2 * np.pi * 3.1 * t + 2))
+
+
+class CompareSine(unittest.TestCase):
+    """compare.py sine: a crank's sine position gives the acceleration A (2 pi f)^2 to check."""
+
+    def crank(self, gain=0.97, f=2.0, amp=9.0, fps=30.0):
+        t = np.arange(int(30 * fps)) / fps
+        moving = (t >= 5) & (t < 25)
+        rng = np.random.default_rng(1)
+        x = np.where(moving, amp * np.sin(2 * np.pi * f * (t - 5)), 0.0) + rng.normal(0, 0.01, t.size)
+        a = np.where(moving, -gain * amp * (2 * np.pi * f) ** 2 * np.sin(2 * np.pi * f * (t - 5)) / 1000, 0.0)
+        a = a + rng.normal(0, 0.01, t.size)
+        x[400:404] = np.nan                # invalid frames are left out, never filled
+        a[300:310] = np.nan
+        return t, x, a
+
+    def test_finds_segment_frequency_and_amplitude(self):
+        import comparison
+        t, x, a = self.crank()
+        r = comparison.sine_check(t, x, a, gain=lambda f: 0.97, nominal_hz=2.0, nominal_mm=9.0)
+        self.assertEqual(r["reason"], "ok")
+        s0, s1 = r["segment_s"]
+        self.assertTrue(5.0 <= s0 < 6.0 and 24.0 < s1 <= 25.0, r["segment_s"])
+        self.assertAlmostEqual(r["hz"], 2.0, delta=0.002)
+        self.assertAlmostEqual(r["amplitude_mm"], 9.0, delta=0.05)
+        expected = 9.0 * (2 * np.pi * 2.0) ** 2 / 1000
+        self.assertAlmostEqual(r["expected_accel_amplitude_m_s2"], expected, delta=0.01 * expected)
+        self.assertAlmostEqual(r["ratio"], 0.97, delta=0.01)
+        self.assertAlmostEqual(r["ratio_after_filter_gain"], 1.0, delta=0.01)
+        self.assertLess(abs(r["phase_error_deg"]), 2.0)
+        self.assertAlmostEqual(r["nominal"]["camera_over_nominal"], 0.97, delta=0.01)
+        self.assertEqual(r["valid_position"], r["frames"] - 4)
+
+    def test_given_segment_and_wrong_sign(self):
+        import comparison
+        t, x, a = self.crank()
+        r = comparison.sine_check(t, x, -a, start_s=6, end_s=20)
+        self.assertEqual(r["segment"], "given")
+        self.assertEqual(r["segment_s"], [6.0, 20.0])
+        self.assertGreater(abs(r["phase_error_deg"]), 170)     # acceleration with x: sign error shows
+
+    def test_still_target_has_no_result(self):
+        import comparison
+        t = np.arange(300) / 30
+        x = np.random.default_rng(2).normal(0, 0.01, t.size)
+        r = comparison.sine_check(t, x, x / 1000)
+        self.assertEqual(r["reason"], "no_motion")
+        self.assertIsNone(r["segment_s"])
+
+    def test_fit_needs_valid_points(self):
+        import comparison
+        t = np.arange(100) / 30
+        y = np.full(t.size, np.nan)
+        y[:10] = 1.0
+        r = comparison.fit_sine(t, y)
+        self.assertEqual(r["reason"], "too_few_points")
+        self.assertIsNone(r["amplitude"])
+
+
+class CompareReference(unittest.TestCase):
+    """compare.py accel/position: shift by cross-correlation, gain, error against a reference."""
+
+    def pair(self, lag=0.137, gain=0.9, sign=1.0):
+        rng = np.random.default_rng(3)
+        t_cam = np.arange(0, 30, 1 / 30) + rng.uniform(0, 0.002, 900)       # camera, 30 fps
+        cam = gain * _signal(t_cam) + rng.normal(0, 0.01, t_cam.size)
+        cam[200:215] = np.nan                                            # a gap: null, never 0
+        t_ref = np.arange(-3, 34, 0.01)                                  # accelerometer, 100 Hz
+        ref = sign * _signal(t_ref - lag) + rng.normal(0, 0.01, t_ref.size)
+        return t_cam, cam, t_ref, ref
+
+    def test_known_delay_and_gain(self):
+        import comparison
+        for lag in (0.137, -0.4, 1.25):
+            t_cam, cam, t_ref, ref = self.pair(lag=lag)
+            r, on_cam = comparison.compare_series(t_cam, cam, t_ref, ref, max_lag_s=2.0)
+            self.assertEqual(r["reason"], "ok")
+            self.assertLess(abs(r["lag_s"] - lag), 1 / 30, f"lag {lag}: {r['lag_s']}")   # +-1 frame
+            self.assertLess(abs(r["lag_s"] - lag), 0.005)
+            self.assertAlmostEqual(r["gain"], 0.9, delta=0.018)                          # +-2 %
+            self.assertGreater(r["correlation"], 0.99)
+            self.assertLess(r["rms_error_after_gain"], 0.03)
+            self.assertTrue(np.isnan(on_cam[200:215]).sum() == 0)        # reference itself is there
+            self.assertEqual(r["samples"], int(np.isfinite(cam).sum()))
+            cm = comparison.clock_map(r["lag_s"], 1 / 30)
+            self.assertAlmostEqual(cm["offset_ms"], r["lag_s"] * 1000)
+            self.assertEqual(cm["scale"], 1.0)
+
+    def test_reference_pointing_the_other_way(self):
+        import comparison
+        t_cam, cam, t_ref, ref = self.pair(sign=-1.0)
+        r, _ = comparison.compare_series(t_cam, cam, t_ref, ref)
+        self.assertLess(r["correlation"], -0.99)
+        self.assertAlmostEqual(r["gain"], -0.9, delta=0.018)
+        self.assertIn("other way", r["warnings"][0])
+
+    def test_repeating_motion_is_flagged(self):
+        import comparison
+        t_cam = np.arange(0, 20, 1 / 30)
+        t_ref = np.arange(-2, 22, 0.01)
+        w = 2 * np.pi * 2.0
+        r, _ = comparison.compare_series(t_cam, np.sin(w * t_cam), t_ref, np.sin(w * (t_ref - 0.1)), max_lag_s=0.6)
+        self.assertAlmostEqual(r["lag_s"], 0.1, delta=0.005)
+        self.assertIn(-0.4, r["other_matching_lags_s"])                  # a whole 0.5 s period away
+        self.assertIn("whole period", r["warnings"][-1])
+        env = np.clip(t_cam - 5, 0, 1) * np.clip(15 - t_cam, 0, 1)        # still, crank, still
+        env_ref = np.clip(t_ref - 0.1 - 5, 0, 1) * np.clip(15 - t_ref + 0.1, 0, 1)
+        r, _ = comparison.compare_series(t_cam, env * np.sin(w * t_cam), t_ref,
+                                         env_ref * np.sin(w * (t_ref - 0.1)), max_lag_s=0.6)
+        self.assertAlmostEqual(r["lag_s"], 0.1, delta=0.005)
+        self.assertEqual(r["other_matching_lags_s"], [])
+
+    def test_no_overlap_gives_none(self):
+        import comparison
+        t_cam, cam, _, _ = self.pair()
+        t_ref = np.arange(100, 130, 0.01)
+        r, on_cam = comparison.compare_series(t_cam, cam, t_ref, _signal(t_ref))
+        self.assertEqual(r["reason"], "no_overlap")
+        self.assertIsNone(r["lag_s"])
+        self.assertIsNone(r["gain"])
+        self.assertTrue(np.isnan(on_cam).all())
+
+    def test_interpolation_keeps_gaps(self):
+        import comparison
+        t = np.arange(10) * 0.01
+        y = np.arange(10.0)
+        y[4:7] = np.nan
+        out = comparison.interp_valid(t, y, [0.0, 0.025, 0.05, 0.085, 0.2], max_gap_s=0.025)
+        self.assertEqual(out[0], 0.0)
+        self.assertAlmostEqual(out[1], 2.5)
+        self.assertTrue(np.isnan(out[2]))      # inside the gap
+        self.assertAlmostEqual(out[3], 8.5)
+        self.assertTrue(np.isnan(out[4]))      # past the end
+
+    def test_smoothing_keeps_slow_signal(self):
+        import comparison
+        t = np.arange(0, 10, 0.01)
+        noisy = _signal(t) + np.random.default_rng(4).normal(0, 0.2, t.size)
+        sm = comparison.smooth(t, noisy, 0.11, 4)
+        inner = slice(20, -20)
+        self.assertLess(np.sqrt(np.mean((sm[inner] - _signal(t)[inner]) ** 2)), 0.08)
+
+
+class CompareReaders(unittest.TestCase):
+    """Reference files: phyphox CSV (separators and decimal commas vary), Module 2 NDJSON, encoder CSV."""
+
+    def write(self, d, name, text):
+        p = Path(d) / name
+        p.write_text(text, encoding="utf-8", newline="")
+        return p
+
+    def test_reads_module2_capture(self):
+        import compare
+        path = HERE.parent / "M4-digital-twin" / "test-data" / "m2" / "imu_capture.ndjson"
+        if not path.is_file():
+            self.skipTest("Module 4 test data not present")
+        valid = total = 0
+        for line in path.read_text(encoding="utf-8").splitlines():
+            r = json.loads(line)
+            if r["type"] == "measurement":
+                s = next(s for s in r["sensors"] if s["id"] == "BASE")
+                total += 1
+                valid += bool(s["valid"])
+        t, a, label = compare.read_m2(path, "BASE")
+        self.assertEqual(t.size, total)
+        self.assertEqual(int(np.isfinite(a).sum()), valid)
+        self.assertGreater(valid, 1000)
+        self.assertTrue((np.diff(t) > 0).all())
+        self.assertAlmostEqual(float(np.median(np.diff(t))), 0.01, delta=0.001)    # ~100 Hz
+        self.assertIn("BASE", label)
+        with self.assertRaises(compare.InputError) as e:
+            compare.read_m2(path, "FLOOR_9")
+        self.assertIn("STAGE", str(e.exception))
+
+    def test_reads_phyphox_comma_and_semicolon(self):
+        import compare
+        with tempfile.TemporaryDirectory() as d:
+            p1 = self.write(d, "a.csv", '"Time (s)","Linear Acceleration x (m/s^2)","Linear Acceleration y (m/s^2)"\n'
+                                        '0.000E0,1.5E-1,9\n1.0E-2,,9\n2.0E-2,-2.5E-1,9\n')
+            t, a, label = compare.read_phyphox(p1)
+            np.testing.assert_allclose(t, [0, 0.01, 0.02])
+            self.assertEqual(a[0], 0.15)
+            self.assertTrue(np.isnan(a[1]))                      # empty cell: null, not 0
+            self.assertIn("Linear Acceleration x", label)
+            p2 = self.write(d, "b.csv", '"Time (s)";"Acceleration x (m/s^2)";"Acceleration z (m/s^2)"\n'
+                                        '0,000;0,5;9,8\n0,010;-1,25;9,8\n')
+            t, a, _ = compare.read_phyphox(p2)
+            np.testing.assert_allclose(t, [0, 0.01])
+            np.testing.assert_allclose(a, [0.5, -1.25])
+            p3 = self.write(d, "c.csv", "time_ms\tax\n0\t1\n10\t2\n")
+            t, a, _ = compare.read_phyphox(p3, column="ax")
+            np.testing.assert_allclose(t, [0, 0.01])
+            with self.assertRaises(compare.InputError):
+                compare.read_phyphox(self.write(d, "d.csv", "a,b\n1,2\n"))
+
+    def test_reads_position_csv(self):
+        import compare
+        with tempfile.TemporaryDirectory() as d:
+            p = self.write(d, "enc.csv", "t_s,x_mm,counts\n0.00,1.0,60\n0.01,1.5,90\n0.02,nan,0\n")
+            t, x, label = compare.read_position_csv(p)
+            np.testing.assert_allclose(t, [0, 0.01, 0.02])
+            np.testing.assert_allclose(x[:2], [1.0, 1.5])
+            self.assertTrue(np.isnan(x[2]))
+            self.assertIn("x_mm", label)
+
+
+class CompareRigid(Base):
+    """compare.py rigid: targets on one rigid card, with no accelerometer."""
+
+    def test_across_axis_positions_from_frames(self):
+        import comparison
+        zero = self.zero()
+        across = comparison.across_axis_mm([self.see(), self.see()], self.cfg, zero)
+        ref_v = syn.HOME["REF_LEFT"][1]
+        for n in self.cfg["targets"]:
+            self.assertAlmostEqual(across[n], (syn.HOME[n][1] - ref_v) * syn.MM_PER_PX, delta=0.2, msg=n)
+
+    def card(self, noise=0.005):
+        names = ["BASE", "FLOOR_1", "FLOOR_2", "FLOOR_3"]
+        across = {"BASE": 100.0, "FLOOR_1": 30.0, "FLOOR_2": -40.0, "FLOOR_3": -110.0}
+        Y = np.array([across[n] for n in names])
+        t = np.arange(0, 20, 1 / 30)
+        rng = np.random.default_rng(5)
+        xc, theta = 20 * np.sin(2 * np.pi * 0.5 * t), 0.03 * np.sin(2 * np.pi * 0.9 * t)      # mm, rad
+        ac = -20 * (2 * np.pi * 0.5) ** 2 * np.sin(2 * np.pi * 0.5 * t) / 1000
+        alpha = -0.03 * (2 * np.pi * 0.9) ** 2 * np.sin(2 * np.pi * 0.9 * t)                 # rad/s2
+        X = xc[:, None] + theta[:, None] * (Y - Y.mean())[None, :]
+        A = ac[:, None] + alpha[:, None] * (Y - Y.mean())[None, :] / 1000 + rng.normal(0, noise, (t.size, 4))
+        A[50:60, 2] = np.nan
+        return names, across, X, A, alpha
+
+    def test_turning_explains_differences(self):
+        import comparison
+        names, across, X, A, alpha = self.card()
+        r = comparison.rigid_card(names, across, X, A)
+        self.assertEqual(r["reason"], "ok")
+        rot = r["rotation"]
+        self.assertEqual(rot["frames"], A.shape[0] - 10)
+        self.assertAlmostEqual(rot["error_estimate_m_s2"], 0.005, delta=0.001)
+        self.assertAlmostEqual(rot["residual_rms_moving_m_s2"], rot["residual_rms_all_m_s2"], delta=0.001)
+        self.assertGreater(rot["share_of_differences_explained"], 0.95)
+        self.assertAlmostEqual(rot["angle_deg_max"], np.degrees(0.03), delta=0.01)
+        self.assertAlmostEqual(rot["angular_accel_peak_rad_s2"], np.abs(alpha).max(), delta=0.1 * np.abs(alpha).max())
+        dv = r["diff_vs_distance"]
+        self.assertGreater(dv["correlation"], 0.95)
+        self.assertGreater(dv["rms_diff_per_100_mm_m_s2"], 0)
+        far = next(p for p in r["pairs"] if p["pair"] == ["BASE", "FLOOR_3"])
+        self.assertAlmostEqual(far["distance_mm"], 210.0)
+        self.assertEqual(r["across_from_centre_mm"]["BASE"], 105.0)
+
+    def test_still_card_differences_are_noise(self):
+        import comparison
+        names, across, X, A, _ = self.card()
+        A = np.random.default_rng(6).normal(0, 0.005, A.shape)
+        r = comparison.rigid_card(names, across, X * 0, A)
+        for p in r["pairs"]:
+            self.assertAlmostEqual(p["rms_diff_m_s2"], 0.005 * np.sqrt(2), delta=0.001)
+
+    def test_targets_in_a_line_have_no_rotation_fit(self):
+        import comparison
+        names, across, X, A, _ = self.card()
+        r = comparison.rigid_card(names, {n: 5.0 for n in names}, X, A)
+        self.assertIsNone(r["rotation"])
+        self.assertIsNotNone(r["pairs"][0]["rms_diff_m_s2"])
+
+
+class CompareCommand(unittest.TestCase):
+    """compare.py end to end on a trial folder."""
+
+    def mock_trial(self, d, freq=2.0):
+        cfg = core.load_config(HERE / "config.json")
+        amps = {"BASE": 9.0, "FLOOR_1": 9.0, "FLOOR_2": 9.0, "FLOOR_3": 9.0}
+        recs = list(core.make_mock_records(cfg, "mock", 12.0, 30.0, amps, freq, losses=[("BASE", 4.0, 4.2)]))
+        folder = Path(d) / "mock"
+        folder.mkdir()
+        text = "".join(json.dumps(r) + "\n" for r in recs)
+        (folder / "measurements.jsonl").write_text(text, encoding="utf-8", newline="")
+        meta = {"config": cfg, "acceleration": {"nominal_fps": 30.0, "half_window_s": cfg["accel_half_window_s"],
+                                                "poly_order": cfg["accel_poly_order"]}}
+        (folder / "metadata.json").write_text(json.dumps(meta), encoding="utf-8", newline="")
+        return folder
+
+    def run_cmd(self, argv):
+        import compare
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = compare.main(argv)
+        return code, out.getvalue()
+
+    def test_sine_reference_and_rigid_modes(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = self.mock_trial(d)
+            code, text = self.run_cmd(["sine", str(folder), "--crank-hz", "2", "--crank-mm", "9"])
+            self.assertEqual(code, 0, text)
+            self.assertIn("ratio", text)
+            self.assertTrue((folder / "compare_sine.png").is_file())
+
+            t = np.arange(-1, 14, 0.01)              # reference clock 0.15 s behind, phone X reversed
+            w = 2 * np.pi * 2.0
+            ref = -(-9.0 * w * w * np.sin(w * (t - 0.15)) / 1000)
+            lines = ["Time (s),Linear Acceleration x (m/s^2)"] + [f"{a:.4f},{b:.6f}" for a, b in zip(t, ref)]
+            phy = Path(d) / "phone.csv"
+            phy.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
+            code, text = self.run_cmd(["accel", str(folder), str(phy), "--sign", "-1", "--max-lag-s", "0.3"])
+            self.assertEqual(code, 0, text)
+            enc = Path(d) / "enc.csv"
+            rows = "".join(f"{1000 * a:.1f},{9.0 * np.sin(w * (a - 0.1)) + 2:.5f}\n" for a in t)
+            enc.write_text("t_ms,x_mm\n" + rows, encoding="utf-8", newline="")
+            code, text = self.run_cmd(["position", str(folder), str(enc), "--max-lag-s", "0.2",
+                                       "--m3-time", "source_t_ms"])       # mock: same as t_ms
+            self.assertEqual(code, 0, text)
+            code, text = self.run_cmd(["position", str(folder), str(enc), "--m3-time", "capture_unix_ms"])
+            self.assertEqual(code, 1)                                     # only live trials have it
+            self.assertIn("capture_unix_ms", text)
+            code, text = self.run_cmd(["rigid", str(folder), "--across-mm",
+                                       "BASE=100,FLOOR_1=30,FLOOR_2=-40,FLOOR_3=-110", "--no-plot"])
+            self.assertEqual(code, 0, text)
+
+            rep = json.loads((folder / "compare_report.json").read_text(encoding="utf-8"))
+            self.assertIs(rep["validated"], False)
+            self.assertEqual(rep["trial_id"], "mock")
+            s = rep["sine"]
+            self.assertAlmostEqual(s["hz"], 2.0, delta=0.002)
+            self.assertAlmostEqual(s["ratio"], 1.0, delta=0.01)          # mock acceleration is exact
+            self.assertAlmostEqual(s["nominal"]["camera_over_nominal"], 1.0, delta=0.01)
+            a = rep["accel"]
+            self.assertAlmostEqual(a["lag_s"], 0.15, delta=1 / 30)
+            self.assertEqual(a["other_matching_lags_s"], [])     # a period (0.5 s) is outside +-0.3 s
+            self.assertAlmostEqual(a["gain"], 1.0, delta=0.03)          # smoothed like the camera's window
+            self.assertGreater(a["correlation"], 0.99)
+            self.assertEqual(a["reference_sign"], -1.0)
+            self.assertAlmostEqual(a["clock_map_suggestion"]["offset_ms"], a["lag_s"] * 1000)
+            p = rep["position"]
+            self.assertEqual(p["camera_time"], "source_t_ms")
+            self.assertAlmostEqual(p["lag_s"], 0.1, delta=1 / 30)
+            self.assertAlmostEqual(p["gain"], 1.0, delta=0.02)
+            self.assertAlmostEqual(p["offset"], -2.0, delta=0.05)
+            r = rep["rigid"]
+            self.assertEqual(r["across_from"], "given with --across-mm")
+            self.assertLess(r["rotation"]["residual_rms_all_m_s2"], 1e-9)   # same motion everywhere
+            self.assertFalse((folder / "compare_rigid.png").exists())
+
+    def test_bad_input_stops_with_a_message(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = self.mock_trial(d)
+            code, text = self.run_cmd(["sine", str(folder), "--target", "ROOF"])
+            self.assertEqual(code, 1)
+            self.assertIn("ROOF", text)
+            code, text = self.run_cmd(["rigid", str(folder), "--across-mm", "BASE=1"])
+            self.assertEqual(code, 1)
+            self.assertIn("FLOOR_1", text)
+            code, text = self.run_cmd(["sine", str(Path(d) / "nothing")])
+            self.assertEqual(code, 1)
+            self.assertFalse((Path(d) / "nothing").exists())
+
+    def test_known_motion_video_is_a_rigid_card(self):
+        """The five demo targets sit on one card pushed by hand: their differing peaks
+        (0.87 -> 1.91 m/s2 going up the card) come from the card turning."""
+        trial = HERE / "results" / "Bilinen_Hareket_Module3"
+        with tempfile.TemporaryDirectory() as d:
+            code, text = self.run_cmd(["rigid", str(trial), "--out", d, "--no-plot"])
+            self.assertEqual(code, 0, text)
+            r = json.loads((Path(d) / "compare_report.json").read_text(encoding="utf-8"))["rigid"]
+        across = r["across_mm"]
+        self.assertGreater(across["BASE"], across["FLOOR_1"])
+        self.assertGreater(across["FLOOR_2"], across["FLOOR_3"])
+        self.assertAlmostEqual(across["BASE"] - across["FLOOR_3"], 212.7, delta=2.0)
+        peaks = [r["peak_abs_m_s2"][n] for n in ("BASE", "FLOOR_1", "FLOOR_2", "FLOOR_3")]
+        self.assertEqual(peaks, sorted(peaks))
+        rot = r["rotation"]
+        self.assertGreater(rot["share_of_differences_explained"], 0.98)
+        self.assertLess(rot["residual_rms_all_m_s2"], 0.01)
+        self.assertLess(rot["residual_rms_moving_m_s2"], 0.02)
+        self.assertGreater(rot["frames_moving"], 100)
+        self.assertGreater(max(abs(rot["angle_deg_min"]), abs(rot["angle_deg_max"])), 1.0)
+        self.assertGreater(r["diff_vs_distance"]["correlation"], 0.9)
 
 
 class Portability(unittest.TestCase):
