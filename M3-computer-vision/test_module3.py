@@ -18,6 +18,7 @@ import numpy as np
 
 import batch
 import core
+import make_examples
 import mock_records
 import publish
 import sources
@@ -914,6 +915,21 @@ class ModuleFourContract(unittest.TestCase):
         self.check(recs)
         self.through_live_adapter(recs)
 
+    def test_examples(self):
+        """Every file in examples/ goes through Module 4's reader and its replay without rejection."""
+        from app.adapters.replay import JsonlReplayAdapter
+        from app.clockmap import ClockRegistry
+        files = sorted((HERE / "examples").glob("*.jsonl"))
+        self.assertEqual(len(files), len(make_examples.FILES))
+        for f in files:
+            with self.subTest(f.name):
+                recs = [json.loads(s) for s in f.read_text(encoding="utf-8").splitlines()]
+                self.check(recs)
+                replay = JsonlReplayAdapter(ClockRegistry(), f, paced=False)
+                got = list(replay.records())
+                self.assertEqual((len(got), replay.rejected_lines), (len(recs), []))
+                self.assertEqual([g.rejected for g in got], [[]] * len(recs))
+
     def through_live_adapter(self, recs):
         from app.adapters.live import LiveAdapter, ProducerSpec
         from app.clockmap import ClockRegistry
@@ -1747,6 +1763,57 @@ class LiveTrack(unittest.TestCase):
             self.assertEqual(track.main(["--list-cameras", "--backend", "msmf"]), 0)
         lc.assert_called_once_with("msmf")
         self.assertIn("1920x1080", out.getvalue())
+
+
+class Examples(unittest.TestCase):
+    """examples/: short runs in the current record format, for Module 4 (made by make_examples.py)."""
+
+    def lines(self, name):
+        return (HERE / "examples" / name).read_text(encoding="utf-8").splitlines()
+
+    def test_file_examples_are_cut_from_the_saved_results(self):
+        for video, (start, count) in make_examples.WINDOWS.items():
+            with self.subTest(video):
+                want = make_examples.cut(HERE / "results" / video / "measurements.jsonl", start, count)
+                self.assertEqual(len(want), count)
+                self.assertEqual(self.lines(make_examples.file_example(video)), want)
+
+    def test_mock_example_is_reproducible(self):
+        self.assertEqual(self.lines(make_examples.MOCK), make_examples.mock_lines())
+
+    def test_every_record_follows_the_schema(self):
+        cfg = core.load_config(HERE / "config.json")
+        self.assertEqual(sorted(p.name for p in (HERE / "examples").glob("*.jsonl")), sorted(make_examples.FILES))
+        for name in make_examples.FILES:
+            with self.subTest(name):
+                self.assertLess((HERE / "examples" / name).stat().st_size, 250_000, "small files only")
+                for line in self.lines(name):
+                    r = json.loads(line)
+                    again = core.build_record(
+                        cfg, trial_id=r["trial_id"], frame_id=r["frame_id"], video_frame=r["video_frame"],
+                        source_t_ms=r["source_t_ms"], t0_ms=r["source_t_ms"] - r["t_ms"],
+                        timing_basis=r["timing_basis"], markers=r["markers"], events=r["events"],
+                        status=r["status"], source=r["source"], capture_unix_ms=r.get("capture_unix_ms"))
+                    self.assertAlmostEqual(again.pop("t_ms"), r.pop("t_ms"), delta=1e-6)
+                    self.assertEqual(again, r)
+
+    def test_live_example(self):
+        live = [json.loads(s) for s in self.lines(make_examples.LIVE)]
+        video = make_examples.LIVE_VIDEO
+        cut = [json.loads(s) for s in self.lines(make_examples.file_example(video))]
+        self.assertEqual({r["timing_basis"] for r in live}, {"host_clock_fitted"})
+        offsets = [r["capture_unix_ms"] - r["t_ms"] for r in live]
+        self.assertLess(max(offsets) - min(offsets), 0.005, "capture_unix_ms - t_ms is one number per trial")
+        self.assertEqual([r["video_frame"] for r in live], [r["video_frame"] for r in cut],
+                         "the same stretch of the same video as its file example")
+        for f, l in zip(cut, live):           # the file example was measured on macOS, the live one here
+            for a, b in zip(f["markers"], l["markers"]):
+                self.assertEqual(a["valid"], b["valid"], (f["video_frame"], a["name"]))
+                if a["valid"]:
+                    self.assertAlmostEqual(a["x_mm"], b["x_mm"], delta=0.01)
+        for name in make_examples.FILES:
+            if name != make_examples.LIVE:
+                self.assertFalse(any("capture_unix_ms" in s for s in self.lines(name)), name)
 
 
 class Portability(unittest.TestCase):
