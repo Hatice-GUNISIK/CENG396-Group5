@@ -211,11 +211,11 @@ class Acceleration(unittest.TestCase):
         self.cfg = core.load_config(HERE / "config.json")
         self.fps, self.h = 30.0, self.cfg["accel_half_window_s"]
 
-    def run_stream(self, t_s, x, cfg=None):
-        s = core.AccelStream(cfg or self.cfg, ["A"])
+    def run_stream(self, t_s, x, cfg=None, fps=None, frames=None):
+        s = core.AccelStream(cfg or self.cfg, ["A"], fps or self.fps)
         got = []
-        for ti, xi in zip(t_s, x):
-            got += s.push(ti * 1000, {"A": xi})
+        for k, (ti, xi) in enumerate(zip(t_s, x)):
+            got += s.push(ti * 1000, {"A": xi}, None if frames is None else frames[k])
         got += s.finish()
         self.assertEqual([k for k, _ in got], list(range(len(t_s))), "one value per frame, in order")
         return [v["A"] for _, v in got]
@@ -258,19 +258,62 @@ class Acceleration(unittest.TestCase):
                 self.assertIsNone(o["ax_m_s2"])
 
     def test_value_waits_for_its_window(self):
-        s = core.AccelStream(self.cfg, ["A"])
-        for k in range(30):
-            ready = s.push(k * 1000 / self.fps, {"A": 0.0})
-            for j, _ in ready:
-                self.assertGreater(k / self.fps, j / self.fps + self.h, "released before its window was full")
+        """A frame's value comes out with the first frame more than accel_half_window_s after it
+        (0.11 s: the 4th frame at 30 fps, the 7th at 60 fps), not before and not later."""
+        for fps, k in ((30, 4), (60, 7)):
+            s = core.AccelStream(self.cfg, ["A"], fps)
+            released = {}
+            for n in range(40):
+                for j, _ in s.push(n * 1000 / fps, {"A": 0.0}):
+                    released[j] = n
+            self.assertEqual(released, {j: j + k for j in range(40 - k)}, fps)
 
-    def test_uneven_frame_times(self):
-        t = np.delete(np.arange(0, 4, 1 / self.fps), [40, 70, 71])   # dropped frames
-        x = 8 * np.sin(2 * np.pi * t)
-        out = self.run_stream(t, x)
-        true = -8 * (2 * np.pi) ** 2 * np.sin(2 * np.pi * t) / 1000
-        errs = [abs(o["ax_m_s2"] - tr) for o, tr in zip(out, true) if o["accel_valid"]]
-        self.assertLess(max(errs), 0.02)
+    def test_window_is_counted_in_frames(self):
+        """Frames stamped up to 0.4 frame periods late or early stay in their window: no value is
+        lost, and with the true times the same positions give the same values."""
+        rng = np.random.default_rng(6)
+        for fps in (30, 60):
+            t = np.arange(0, 4, 1 / fps)
+            x = 9 * np.sin(2 * np.pi * 2 * t)
+            shaky = t + rng.uniform(-0.4, 0.4, t.size) / fps
+            out = self.run_stream(shaky, x, fps=fps)
+            inner = [o for o, ti in zip(out, t) if self.h < ti < t[-1] - self.h]
+            self.assertTrue(all(o["accel_valid"] for o in inner), (fps, {o["accel_reason"] for o in inner}))
+            self.assertEqual([o["accel_reason"] for o in out],
+                             [o["accel_reason"] for o in self.run_stream(t, x, fps=fps)], fps)
+
+    def test_missing_frames_are_gaps(self):
+        """A frame number that never arrives, or a time step of more than 1.5 frame periods in a
+        video file (file_frame_number), is a gap: every window holding it gives null, the others stay accurate."""
+        t_all = np.arange(0, 4, 1 / self.fps)
+        x_all = 8 * np.sin(2 * np.pi * t_all)
+        keep = np.ones(t_all.size, bool)
+        keep[[40, 70, 71]] = False                          # dropped frames
+        k = core._frames_each_side(self.cfg, self.fps)
+        for by in ("frame number", "file time"):
+            t, x = t_all[keep], x_all[keep]
+            if by == "frame number":
+                frames = np.flatnonzero(keep)
+            else:                     # a video file: numbers from the times, which may wobble a little
+                frames, prev = [], None
+                for ti in t + np.random.default_rng(6).uniform(-0.004, 0.004, t.size):
+                    prev = core.file_frame_number(ti * 1000, self.fps, prev)
+                    frames.append(prev)
+            out = self.run_stream(t, x, frames=frames)
+            true = -8 * (2 * np.pi) ** 2 * np.sin(2 * np.pi * t) / 1000
+            n = np.flatnonzero(keep)
+            for o, tr, nn in zip(out, true, n):
+                near = any(abs(nn - d) <= k for d in (40, 70, 71))
+                if near:
+                    self.assertEqual(o["accel_reason"], "gap_in_window", (by, nn))
+                    self.assertIsNone(o["ax_m_s2"])
+                elif self.h < t_all[nn] < t_all[-1] - self.h:
+                    self.assertTrue(o["accel_valid"], (by, nn))
+                    self.assertLess(abs(o["ax_m_s2"] - tr), 0.02, (by, nn))
+        s = core.AccelStream(self.cfg, ["A"], self.fps)
+        s.push(0, {"A": 0.0}, 5)
+        with self.assertRaises(ValueError):
+            s.push(33, {"A": 0.0}, 5)
 
     def test_response_numbers(self):
         """The window in config.json: 7 frames at 30 fps, 13 at 60 fps, and the share of the true
@@ -290,8 +333,9 @@ class Acceleration(unittest.TestCase):
             for h in (0.1, 0.11, 0.12, 0.15, 0.2):
                 cfg = dict(self.cfg, accel_half_window_s=h)
                 t = np.arange(120) * 1000 / fps / 1000       # as the stream sees them
-                used = int(np.sum(np.abs(t - t[60]) <= h + 1e-6))
+                used = int(np.sum(np.abs(t - t[60]) <= h + 1e-6))   # = the frames in +-h at a steady rate
                 self.assertEqual(core.accel_response(cfg, fps)["frames_in_window"], used, (fps, h))
+                self.assertEqual(2 * core.AccelStream(cfg, ["A"], fps).k + 1, used, (fps, h))
 
     def test_window_keeps_its_frames_with_jittery_timestamps(self):
         """Live timestamps wander by a few ms. The window edge must not sit on a frame, or a frame
@@ -299,16 +343,15 @@ class Acceleration(unittest.TestCase):
         rng = np.random.default_rng(2)
         for fps in (30, 60):
             t = np.arange(0, 6, 1 / fps) + rng.uniform(-0.004, 0.004, int(6 * fps))
-            out = self.run_stream(t, 9 * np.sin(2 * np.pi * 2 * t))
+            out = self.run_stream(t, 9 * np.sin(2 * np.pi * 2 * t), fps=fps)
             inner = [o for o, ti in zip(out, t) if self.h + 0.01 < ti < t[-1] - self.h - 0.01]
             self.assertTrue(all(o["accel_valid"] for o in inner), (fps, {o["accel_reason"] for o in inner}))
         self.assertEqual(core.accel_window_warnings(self.cfg, 30), [])
         self.assertEqual(core.accel_window_warnings(self.cfg, 60), [])
 
     def test_window_warnings(self):
-        on_edge = core.accel_window_warnings(dict(self.cfg, accel_half_window_s=0.1), 30)
-        self.assertEqual(len(on_edge), 1)
-        self.assertIn("edge", on_edge[0])
+        # The window is counted in frames, so a window edge on a whole frame is no longer a problem.
+        self.assertEqual(core.accel_window_warnings(dict(self.cfg, accel_half_window_s=0.1), 30), [])
         too_short = core.accel_window_warnings(dict(self.cfg, accel_half_window_s=0.05), 30)
         self.assertTrue(any("no acceleration" in w for w in too_short), too_short)
 
@@ -320,7 +363,7 @@ class Acceleration(unittest.TestCase):
 
         def worst(fps, cfg=None):
             t = np.arange(0, 5, 1 / fps)
-            out = self.run_stream(t, 9 * np.sin(w * t) + rng.normal(0, STILL_NOISE_MM, t.size), cfg)
+            out = self.run_stream(t, 9 * np.sin(w * t) + rng.normal(0, STILL_NOISE_MM, t.size), cfg, fps)
             errs = [abs(o["ax_m_s2"] + 9 * w * w * np.sin(w * ti) / 1000)
                     for o, ti in zip(out, t) if o["accel_valid"]]
             self.assertGreater(len(errs), t.size * 0.9)
@@ -329,6 +372,115 @@ class Acceleration(unittest.TestCase):
         for fps in (30, 60):
             self.assertLess(worst(fps), 0.2, fps)
         self.assertGreater(worst(30, dict(self.cfg, accel_half_window_s=0.2)), 0.5)
+
+
+def late_stamps(fps, seconds, kind, seed, skip=None, late_frame=None, rate=1.0):
+    """Frame numbers, true times and host stamps (ms) of a camera seen by a busy computer.
+
+    kind "15": every stamp 0..30 ms late (+-15 ms around 15 ms); "heavy": exponentially late with a
+    median of about 17 ms and a 95th percentile of about 75 ms, like a shared macOS CI runner.
+    skip: a frame number that never arrives. late_frame: that frame comes a further 33 ms late.
+    rate: the camera's real rate / fps. Stamps never go back, as on a real computer.
+    """
+    rng = np.random.default_rng(seed)
+    frames = np.arange(int(seconds * fps))
+    if skip is not None:
+        frames = frames[frames != skip]
+    true = frames * 1000 / (fps * rate)
+    late = rng.uniform(0, 30, frames.size) if kind == "15" else rng.exponential(25, frames.size)
+    if late_frame is not None:
+        late[np.flatnonzero(frames == late_frame)] += 33
+    host = np.round(np.maximum.accumulate(true + late + np.arange(frames.size) * 1e-6), 3)
+    return frames, true, host
+
+
+class LiveTiming(unittest.TestCase):
+    """Steady frame times from late host stamps (FrameTimer), and the acceleration they give."""
+
+    def setUp(self):
+        self.cfg = core.load_config(HERE / "config.json")
+
+    def accel(self, frames, t_ms, x, fps):
+        s = core.AccelStream(self.cfg, ["A"], fps)
+        out = []
+        for n, t, xi in zip(frames, t_ms, x):
+            out += s.push(t, {"A": xi}, n)
+        return [v["A"] for _, v in out + s.finish()]
+
+    def timed(self, fps, frames, host):
+        timer = core.FrameTimer(fps)
+        return np.array([timer.add(n, h) for n, h in zip(frames, host)]), timer
+
+    def test_late_stamps_give_the_acceleration_of_the_true_times(self):
+        """Stamps +-15 ms late and one frame a further 33 ms late: with the steady times the
+        acceleration is within 0.02 m/s2 of the one from the true times, for the synthetic motion
+        (0.5 m/s2 peak) and a 3 Hz crank (3.2 m/s2 peak); with the raw stamps it is off by m/s2.
+        A frame that really is missing stays a gap."""
+        for fps in (30, 60):
+            for kind in ("15", "heavy"):
+                frames, true, host = late_stamps(fps, 20, kind, seed=7, skip=10 * fps, late_frame=5 * fps)
+                fitted, timer = self.timed(fps, frames, host)
+                k = core._frames_each_side(self.cfg, fps)
+                for amp, f in ((20, 0.8), (9, 3.0)):
+                    x = amp * np.sin(2 * np.pi * f * true / 1000)
+                    want, got = self.accel(frames, true, x, fps), self.accel(frames, fitted, x, fps)
+                    raw = self.accel(frames, host, x, fps)
+                    msg = (fps, kind, f)
+                    self.assertEqual([o["accel_reason"] for o in got], [o["accel_reason"] for o in want], msg)
+                    gaps = [n for n, o in zip(frames, got) if o["accel_reason"] == "gap_in_window"]
+                    self.assertEqual(gaps, [n for n in range(10 * fps - k, 10 * fps + k + 1) if n != 10 * fps], msg)
+                    err = [abs(a["ax_m_s2"] - b["ax_m_s2"]) for a, b in zip(want, got) if a["accel_valid"]]
+                    after = [e for e, a, t in zip(err, [a for a in want if a["accel_valid"]],
+                                                  [t for t, a in zip(true, want) if a["accel_valid"]]) if t > 3000]
+                    self.assertLess(max(after), 0.02, msg)
+                    self.assertLess(max(err), 0.05, msg)         # the first seconds, with a short history
+                    raw_err = [abs(a["ax_m_s2"] - b["ax_m_s2"]) for a, b in zip(want, raw)
+                               if a["accel_valid"] and b["accel_valid"]]
+                    self.assertGreater(max(raw_err), 0.2, msg)
+                stats = timer.stats()
+                self.assertEqual(stats["frames_missing"], 1)
+                self.assertAlmostEqual(stats["frame_period_ms"], 1000 / fps, delta=0.05)
+                self.assertGreater(stats["stamp_lateness_ms"]["max"], 33)
+
+    def test_times_follow_the_host_clock(self):
+        """The steady times stay within the stamps' lateness of the true times (plus a fixed
+        offset), always increase, and a missing frame is a step of two periods."""
+        frames, true, host = late_stamps(30, 60, "heavy", seed=8, skip=900)
+        fitted, _ = self.timed(30, frames, host)
+        self.assertTrue(np.all(np.diff(fitted) > 0))
+        off = fitted - true
+        self.assertLess(off.max() - off.min(), 60, "no drift away from the host clock")
+        self.assertTrue(np.all(off > -1) and np.all(fitted <= host + 60))
+        i = int(np.flatnonzero(frames == 901)[0])
+        self.assertAlmostEqual(fitted[i] - fitted[i - 1], 2000 / 30, delta=0.2)
+
+    def test_camera_rate_differs_from_the_nominal_one(self):
+        """A camera that says 30 fps but delivers 25: after a second the period is the real one."""
+        frames, true, host = late_stamps(30, 10, "15", seed=9, rate=25 / 30)
+        fitted, timer = self.timed(30, frames, host)
+        steps = np.diff(fitted)[frames[1:] > 45]
+        self.assertTrue(np.all(np.abs(steps - 40) < 0.2), (steps.min(), steps.max()))
+        self.assertAlmostEqual(timer.stats()["fps"], 25, delta=0.05)
+
+    def test_same_stamps_same_times(self):
+        frames, _, host = late_stamps(30, 5, "heavy", seed=10)
+        self.assertEqual(list(self.timed(30, frames, host)[0]), list(self.timed(30, frames, host)[0]))
+        self.assertEqual([core.file_frame_number(t, 30) for t in (0, 33.3, 66.7, 100.0)], [0, 1, 2, 3])
+        self.assertEqual(core.file_frame_number(40.0, 30, previous=1), 2, "never the same number twice")
+        timer = core.FrameTimer(30)
+        timer.add(3, 0.0)
+        with self.assertRaises(ValueError):
+            timer.add(3, 40.0)
+
+    def test_clock_line_ignores_late_points(self):
+        x = np.arange(100)
+        y = 5 + 33.3 * x + np.where(x % 3 == 0, 0.0, 40.0)       # two thirds of the points 40 late
+        slope, cut = core.clock_line(list(zip(x, y)))
+        self.assertAlmostEqual(slope, 33.3, delta=1e-6)
+        self.assertAlmostEqual(cut, 5, delta=1e-4)
+        self.assertIsNone(core.clock_line([(0, 1.0)]))
+        self.assertEqual(core.spread([]), None)
+        self.assertEqual(core.spread([1.0, 2.0, None, 3.0])["max"], 3.0)
 
 
 class Frequency(unittest.TestCase):
@@ -1282,6 +1434,17 @@ class Sources(unittest.TestCase):
             sources.VideoFileSource("clip.mp4", assume_fps=30, timestamps=stamps(good))
 
 
+def compare_accel(want_recs, got_recs):
+    """(share of values with the same acceleration validity, |differences| where both are valid)."""
+    same, diffs = [], []
+    for f, l in zip(want_recs, got_recs):
+        for a, b in zip(f["markers"], l["markers"]):
+            same.append(a["accel_valid"] == b["accel_valid"])
+            if a["accel_valid"] and b["accel_valid"]:
+                diffs.append(abs(a["ax_m_s2"] - b["ax_m_s2"]))
+    return float(np.mean(same)), diffs
+
+
 class LiveTrack(unittest.TestCase):
     """track.py with a live source: --simulate-live, --camera, raw recording and reprocessing."""
 
@@ -1313,40 +1476,40 @@ class LiveTrack(unittest.TestCase):
         live_recs, meta, summary = self.load("live")
         self.assertEqual(summary["source"]["frames_dropped"], 0)
         self.assertEqual(summary["source"]["raw"]["frames_written"], syn.FPS * (syn.STILL_S + syn.MOVE_S))
-        self.assertEqual((meta["timing_basis"], meta["source"]["kind"]), ("host_clock", "simulated_live"))
+        self.assertEqual((meta["timing_basis"], meta["source"]["kind"]), ("host_clock_fitted", "simulated_live"))
         self.assertIn("origin_unix_ms", meta["source"])
+        self.assertEqual(meta["frame_times"]["basis"], "host_clock_fitted")
         self.assertEqual(len(live_recs), len(file_recs))
         for f, l in zip(file_recs, live_recs):
-            self.assertEqual((l["video_frame"], l["status"], l["timing_basis"]), (f["video_frame"], f["status"], "host_clock"))
+            self.assertEqual((l["video_frame"], l["status"], l["timing_basis"]), (f["video_frame"], f["status"], "host_clock_fitted"))
             self.assertAlmostEqual(l["source_t_ms"], f["source_t_ms"], delta=250)
             for a, b in zip(f["markers"], l["markers"]):
                 self.assertEqual((b["x_mm"], b["valid"], b["reason"]), (a["x_mm"], a["valid"], a["reason"]),
                                  (f["video_frame"], a["name"]))
-        # The acceleration uses the host times of the live frames. A frame delivered late moves in or
-        # out of its neighbours' windows, so the acceleration differs from the file path around it,
-        # by how much depends on the computer. What must hold everywhere: it is exactly what the
-        # acceleration filter gives for these positions at these times.
+        # The live frames reach the computer late by an amount that depends on the computer (on a
+        # shared macOS runner a median of about 23 ms and up to about 80 ms). Their times are fitted
+        # to the frame numbers, so the acceleration matches the file path anyway.
+        same, diffs = compare_accel(file_recs, live_recs)
+        print(f"\n  simulated live on this computer: acceleration validity as in the file path for {same:.1%} "
+              f"of values, values at most {max(diffs):.4f} m/s2 apart", file=sys.__stderr__)
+        self.assertGreaterEqual(same, 0.97)
+        self.assertLess(max(diffs), 0.02)
+        # It is exactly what the acceleration filter gives for the records' frame numbers and times.
         cfg = core.load_config(HERE / "config.json")
-        stream, again_accel = core.AccelStream(cfg, cfg["targets"]), []
+        stream, again_accel = core.AccelStream(cfg, cfg["targets"], syn.FPS), []
         for r in live_recs:
-            again_accel += stream.push(r["source_t_ms"], {m["name"]: m["x_mm"] for m in r["markers"]})
+            again_accel += stream.push(r["source_t_ms"], {m["name"]: m["x_mm"] for m in r["markers"]}, r["video_frame"])
         again_accel += stream.finish()
         self.assertEqual(len(again_accel), len(live_recs))
         for r, (_, acc) in zip(live_recs, again_accel):
             for m in r["markers"]:
                 self.assertEqual({k: m[k] for k in ("vx_mm_s", "ax_m_s2", "accel_valid", "accel_reason")},
                                  acc[m["name"]], (r["video_frame"], m["name"]))
-        late = [r["source_t_ms"] - f["source_t_ms"] for f, r in zip(file_recs, live_recs)]
-        same = np.mean([a["accel_valid"] == b["accel_valid"] for f, l in zip(file_recs, live_recs)
-                        for a, b in zip(f["markers"], l["markers"])])
-        print(f"\n  simulated live on this computer: frames delivered {np.median(late):.1f} ms late "
-              f"(median), {np.percentile(late, 95):.1f} ms (95th percentile), {max(late):.1f} ms at most; "
-              f"acceleration validity as in the file path for {same:.0%} of values", file=sys.__stderr__)
 
         self.assertEqual(quiet(track.main, ["trials/live/raw.avi", "--timestamps", "trials/live/raw_timestamps.csv",
                                             *common, "--trial-id", "again"]), 0)
         again, meta2, _ = self.load("again")
-        self.assertEqual(meta2["timing_basis"], "host_clock")
+        self.assertEqual(meta2["timing_basis"], "host_clock_fitted")
         self.assertEqual(len(again), len(live_recs))
         worst, same = 0.0, []
         for l, a in zip(live_recs, again):    # the same frames at the same times
@@ -1360,6 +1523,49 @@ class LiveTrack(unittest.TestCase):
         # frame right at a validity limit may land on the other side.
         self.assertLess(worst, 0.02)
         self.assertGreater(np.mean(same), 0.995)
+
+    def test_late_stamps_and_a_skipped_frame_in_simulated_live(self):
+        """Frames stamped 0..30 ms late (+-15 ms), one a further 33 ms, and one frame that never
+        arrives: the acceleration matches the file path within 0.02 m/s2 and the missing frame
+        stays a gap."""
+        self.enterContext(mock.patch.object(sources, "FRAME_QUEUE", 1000))    # see above
+        skip, extra_late = 135, 190          # 4.5 s and 6.3 s, in the motion, with every marker in view
+        rng, state = np.random.default_rng(11), {"n": 0, "last": -1.0}
+        real_stamp, real_capture = sources._HostClock.stamp, sources.LiveReplaySource._capture
+
+        def late_stamp(clock):
+            t, _ = real_stamp(clock)
+            t = round(max(t + rng.uniform(0, 30) + (33 if state["n"] == extra_late - 1 else 0),
+                          state["last"] + 0.001), 3)
+            state["n"], state["last"] = state["n"] + 1, t
+            return t, round(clock.origin_unix_ms + t, 3)
+
+        def capture(src):
+            return (item for item in real_capture(src) if item[0] != skip)
+
+        self.enterContext(mock.patch.object(sources._HostClock, "stamp", late_stamp))
+        self.enterContext(mock.patch.object(sources.LiveReplaySource, "_capture", capture))
+        quiet(syn.main)
+        common = ["--ref-mm", str(syn.REF_MM), "--zero-at", "0", "--no-window"]
+        self.assertEqual(quiet(track.main, ["synthetic.mp4", *common, "--trial-id", "file"]), 0)
+        self.assertEqual(quiet(track.main, ["--simulate-live", "synthetic.mp4", *common, "--no-raw",
+                                            "--trial-id", "late"]), 0)
+        file_recs, _, _ = self.load("file")
+        live_recs, _, summary = self.load("late")
+        self.assertEqual([r["video_frame"] for r in live_recs],
+                         [r["video_frame"] for r in file_recs if r["video_frame"] != skip])
+        k = core._frames_each_side(core.load_config(HERE / "config.json"), syn.FPS)
+        by_frame = {r["video_frame"]: r for r in file_recs}
+        near = [r for r in live_recs if abs(r["video_frame"] - skip) <= k]
+        self.assertEqual(len(near), 2 * k)
+        for r in near:
+            self.assertEqual({m["accel_reason"] for m in r["markers"]}, {"gap_in_window"}, r["video_frame"])
+            self.assertTrue(all(m["valid"] for m in r["markers"]), "positions are still there")
+            self.assertTrue(all(m["accel_valid"] for m in by_frame[r["video_frame"]]["markers"]))
+        rest = [r for r in live_recs if abs(r["video_frame"] - skip) > k]
+        same, diffs = compare_accel([by_frame[r["video_frame"]] for r in rest], rest)
+        self.assertGreaterEqual(same, 0.97)
+        self.assertLess(max(diffs), 0.02)
 
     def test_camera_trial_with_publish(self):
         self.enterContext(mock.patch.object(sources, "FRAME_QUEUE", 1000))    # see above
@@ -1378,7 +1584,7 @@ class LiveTrack(unittest.TestCase):
         lines = Path("trials/cam/measurements.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(reader.lines, lines)
         self.assertEqual(len(recs), 45 - 30, "45 frames after the check frame, 30 of them for the zero")
-        self.assertEqual({r["timing_basis"] for r in recs}, {"host_clock"})
+        self.assertEqual({r["timing_basis"] for r in recs}, {"host_clock_fitted"})
         self.assertEqual([r["video_frame"] for r in recs], list(range(30, 45)))
         self.assertEqual((meta["video"], meta["source"]["kind"], meta["source"]["index"]), ("camera 0", "camera", 0))
         self.assertEqual(summary["stop_reason"], "camera_stopped")

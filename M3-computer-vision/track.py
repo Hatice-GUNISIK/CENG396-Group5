@@ -8,7 +8,9 @@ A live trial also keeps its raw frames (raw.avi + raw_timestamps.csv, unless --n
 measured again later: track.py trials/<id>/raw.avi --timestamps trials/<id>/raw_timestamps.csv ...
 
 Acceleration is calculated from the tracked displacement, so each record is written about
-accel_half_window_s (0.11 s) after its frame.
+accel_half_window_s (0.11 s) after its frame. A live source's frames are timed by their frame
+number at the camera's steady rate, fitted to the host clock (timing_basis "host_clock_fitted"),
+not by the moment each one reached the computer; raw_timestamps.csv keeps those moments.
 
 With --publish HOST:PORT every record is also sent to Module 4 over TCP (NDJSON, see publish.py).
 
@@ -283,9 +285,13 @@ def run(args):  # F21
     detector = core.make_detector(cfg)
     source = open_source(args)
     timing, fps, live = source.timing_basis, source.nominal_fps, source.live
+    timer = core.FrameTimer(fps) if timing == "host_clock" else None    # live, or a live trial again
+    if timer:
+        timing = "host_clock_fitted"
     state, capture, zero, log, writer, server, folder = "waiting", None, None, None, None, None, None
     losses, notice, reason, paused = core.LossTracker(cfg), "", None, False
-    accel, pending = core.AccelStream(cfg, cfg["targets"]), collections.deque()
+    accel, pending = core.AccelStream(cfg, cfg["targets"], fps), collections.deque()
+    number = None
     warned_drops, warned_at = 0, -math.inf
     win = "Strata Module 3"
 
@@ -324,7 +330,11 @@ def run(args):  # F21
             if folder:
                 print(f"Raw frames are kept in {folder}")
         for frame in source:
-            idx, t, img = frame.video_frame, frame.t_ms, frame.image
+            idx, img = frame.video_frame, frame.image
+            if timer:      # steady time from the frame number; the frame number shows dropped frames
+                number, t = frame.video_frame, timer.add(frame.video_frame, frame.t_ms)
+            else:
+                number, t = core.file_frame_number(frame.t_ms, fps, number), frame.t_ms
             det = core.detect(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), detector, cfg)
             results = None
             if state == "waiting" and args.zero_at is not None and t >= args.zero_at * 1000:
@@ -336,7 +346,7 @@ def run(args):  # F21
                 message = f"MEASURING ({status})"
                 pending.append({"idx": idx, "t": t, "results": results, "status": status, "det": det,
                                 "img": img if args.save_video else None, "message": message})
-                release(accel.push(t, {m["name"]: m["x_mm"] for m in results}))
+                release(accel.push(t, {m["name"]: m["x_mm"] for m in results}, number))
             elif state == "zeroing":
                 message = f"ZEROING {len(capture.samples)}/{cfg['zero_samples']} - keep still"
                 try:
@@ -346,6 +356,14 @@ def run(args):  # F21
                         meta = {"trial_id": trial_id, "video": source.name}
                         if source.info() is not None:
                             meta["source"] = source.info()
+                        if timer:
+                            meta["frame_times"] = {
+                                "basis": timing,
+                                "method": "frame number x steady frame period; the period is the slope of the "
+                                          "line under the host stamps of the last few seconds (late stamps do "
+                                          "not pull it), and the times follow that line slowly",
+                                "history_s": core.FrameTimer.HISTORY_S, "pull_time_constant_s": core.FrameTimer.PULL_S,
+                                "host_stamps": "raw_timestamps.csv (when the raw frames are kept)"}
                         meta.update({
                             "image_size": [img.shape[1], img.shape[0]], "timing_basis": timing,
                             "scale": scale_info, "zero": zero, "warnings": warns, "config": cfg,
@@ -356,6 +374,8 @@ def run(args):  # F21
                                 "half_window_s": cfg["accel_half_window_s"],
                                 "poly_order": cfg["accel_poly_order"],
                                 "nominal_fps": fps,
+                                "window_counted_in": "frames",
+                                "frames_each_side": accel.k,
                                 **core.accel_response(cfg, fps, zero["noise_mm"])},
                             "lens_correction": "none", "validated": False,
                             "note": "Demonstration output. Accuracy has not been validated.",

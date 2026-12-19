@@ -2,6 +2,7 @@
 
 F-numbers refer to the functions in Strata_Module3_Documentation.pdf.
 """
+import collections
 import json
 import math
 
@@ -300,7 +301,8 @@ def fit_derivatives(t_s, x_mm, tc, order):
 
 
 def _frames_each_side(cfg, fps):
-    """Frames on each side of the centre that AccelStream puts in the window (|t - tc| <= h)."""
+    """Frames on each side of the centre in the acceleration window: as many as fit in
+    accel_half_window_s at the nominal frame rate (|t - tc| <= h at a steady rate)."""
     return int(math.floor(cfg["accel_half_window_s"] * fps + 1e-6 * fps))
 
 
@@ -339,11 +341,6 @@ def accel_window_warnings(cfg, fps):
         out.append(f"Acceleration window +-{h:g} s holds {frames} frames at {fps:g} fps; the fit needs "
                    f"{cfg['accel_poly_order'] + 3}, so there will be no acceleration at all. "
                    "Increase accel_half_window_s.")
-    margin_ms = min((h * fps) % 1, 1 - (h * fps) % 1) / fps * 1000
-    if margin_ms < 3:
-        out.append(f"Acceleration window +-{h:g} s: its edge falls within {margin_ms:.1f} ms of a frame at "
-                   f"{fps:g} fps, so timestamp jitter changes which frames are in it. Move "
-                   "accel_half_window_s off a whole number of frames (e.g. 0.11 s at 30 or 60 fps).")
     return out
 
 
@@ -416,35 +413,60 @@ def motion_check(name, t_ms, x_mm, cfg, fps):
     return info, warning
 
 
-class AccelStream:
-    """Acceleration from displacement, frame by frame, with a fixed delay of accel_half_window_s.
+def file_frame_number(t_ms, fps, previous=None):
+    """The frame number of a video-file frame at t_ms: its time in frame periods, rounded, and at
+    least one more than the previous one. A frame missing from the file (a time step of about two
+    periods) then shows as a skipped number, as a frame dropped on the way does in a live source."""
+    n = int(round(t_ms * fps / 1000))
+    return n if previous is None else max(n, previous + 1)
 
-    For each frame, a polynomial (accel_poly_order) is fitted to that marker's displacement in
-    the frames within +-accel_half_window_s, and its second derivative is the acceleration.
-    A frame's value is ready once a frame later than its window has arrived (or at finish()).
+
+class AccelStream:
+    """Acceleration from displacement, frame by frame, about accel_half_window_s after each frame.
+
+    For each frame, a polynomial (accel_poly_order) is fitted to that marker's displacement in the
+    window of k frames on each side, k = the frames that fit in accel_half_window_s at the nominal
+    frame rate (3 at 30 fps, 6 at 60 fps). The window is counted in frames, not in time, so a frame
+    stamped a few ms late cannot fall out of it; the fit itself uses the frames' times. Frames are
+    numbered (a live source's frame number, or file_frame_number()); a number that never arrives
+    is a missing frame. A frame's value is ready once a frame more than accel_half_window_s
+    (in frames at the nominal rate) after it has arrived, or at finish().
 
     The value is None, never 0, when it cannot be trusted:
-      gap_in_window   a frame inside the window has no valid displacement
-      edge            the window runs past the start or end of the recording
-      too_few_points  fewer frames than the fit needs
+      gap_in_window   a frame inside the window has no valid displacement or is missing (a frame
+                      number that never arrived)
+      edge            the recording does not cover accel_half_window_s on both sides of the frame
+      too_few_points  the window holds fewer frames than the fit needs (window set too short)
     """
 
-    def __init__(self, cfg, names):
-        self.h = cfg["accel_half_window_s"]
+    def __init__(self, cfg, names, fps):
+        self.k = _frames_each_side(cfg, fps)
+        self.reach = cfg["accel_half_window_s"] * fps       # frames the recording must cover on each side
+        self.eps = 1e-6 * fps
         self.order = cfg["accel_poly_order"]
         self.min_points = cfg["accel_poly_order"] + 3
         self.names = list(names)
-        self.t, self.x = [], {n: [] for n in self.names}
-        self.base, self.next = 0, 0          # list index 0 is frame number `base`
+        self.n, self.t, self.x = [], [], {name: [] for name in self.names}
+        self.first = self.last = None        # numbers of the first and the latest frame pushed
+        self.base, self.next = 0, 0          # list index 0 is push number `base`
 
-    def push(self, t_ms, values):
-        """values: {name: x_mm or None}. Returns [(frame_number, {name: result})] now ready."""
+    def push(self, t_ms, values, frame=None):
+        """values: {name: x_mm or None}; frame: the frame's number (default: one after the last).
+        Returns [(push_number, {name: result})] now ready, in push order."""
+        last = self.last
+        frame = (0 if last is None else last + 1) if frame is None else int(frame)
+        if last is not None and frame <= last:
+            raise ValueError(f"frame numbers must increase: {frame} after {last}")
+        if self.first is None:
+            self.first = frame
+        self.last = frame
+        self.n.append(frame)
         self.t.append(t_ms / 1000)
-        for n in self.names:
-            self.x[n].append(values.get(n))
+        for name in self.names:
+            self.x[name].append(values.get(name))
         ready = []
-        while (self.next - self.base < len(self.t)
-               and self.t[-1] > self.t[self.next - self.base] + self.h + 1e-6):
+        while (self.next - self.base < len(self.n)
+               and frame - self.n[self.next - self.base] > self.reach + self.eps):
             ready.append((self.next, self._value(self.next - self.base, end=False)))
             self.next += 1
         self._trim()
@@ -453,46 +475,149 @@ class AccelStream:
     def finish(self):
         """Values for the frames still waiting (their window runs past the end)."""
         ready = []
-        while self.next - self.base < len(self.t):
+        while self.next - self.base < len(self.n):
             ready.append((self.next, self._value(self.next - self.base, end=True)))
             self.next += 1
         return ready
 
-    def _value(self, k, end):
-        tc, eps = self.t[k], 1e-6
-        if self.base == 0 and self.t[0] > tc - self.h + eps:
-            reason = "edge"
-        elif end and self.t[-1] < tc + self.h - eps:
+    def _value(self, j, end):
+        c, k = self.n[j], self.k
+        idx = [i for i in range(len(self.n)) if abs(self.n[i] - c) <= k]
+        if c - self.first < self.reach - self.eps or (end and self.n[-1] - c < self.reach - self.eps):
             reason = "edge"
         else:
-            reason = None
-        idx = [j for j in range(len(self.t)) if abs(self.t[j] - tc) <= self.h + eps]
-        out = {}
-        for n in self.names:
-            xs = [self.x[n][j] for j in idx]
+            reason = "gap_in_window" if len(idx) < 2 * k + 1 else None
+        tc, out = self.t[j], {}
+        for name in self.names:
+            xs = [self.x[name][i] for i in idx]
             r = reason or ("gap_in_window" if any(v is None for v in xs) else
                            "too_few_points" if len(xs) < self.min_points else "ok")
             if r == "ok":
-                v, a = fit_derivatives([self.t[j] for j in idx], xs, tc, self.order)
-                out[n] = {"vx_mm_s": float(v), "ax_m_s2": float(a) / 1000, "accel_valid": True,
-                          "accel_reason": "ok"}
+                v, a = fit_derivatives([self.t[i] for i in idx], xs, tc, self.order)
+                out[name] = {"vx_mm_s": float(v), "ax_m_s2": float(a) / 1000, "accel_valid": True,
+                             "accel_reason": "ok"}
             else:
-                out[n] = {"vx_mm_s": None, "ax_m_s2": None, "accel_valid": False, "accel_reason": r}
+                out[name] = {"vx_mm_s": None, "ax_m_s2": None, "accel_valid": False, "accel_reason": r}
         return out
 
     def _trim(self):
         """Forget frames no waiting frame's window can reach."""
-        if self.next - self.base >= len(self.t):
+        if self.next - self.base >= len(self.n):
             return
-        keep_from = self.t[self.next - self.base] - self.h - 1e-6
+        keep_from = self.n[self.next - self.base] - self.k
         drop = 0
-        while drop < self.next - self.base and self.t[drop] < keep_from:
+        while drop < self.next - self.base and self.n[drop] < keep_from:
             drop += 1
         if drop:
+            del self.n[:drop]
             del self.t[:drop]
-            for n in self.names:
-                del self.x[n][:drop]
+            for name in self.names:
+                del self.x[name][:drop]
             self.base += drop
+
+
+def lower_hull(points):
+    """Vertices of the lower convex hull of (x, y) points given in increasing x."""
+    hull = []
+    for p in points:
+        while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (p[1] - hull[-2][1])
+                                  - (hull[-1][1] - hull[-2][1]) * (p[0] - hull[-2][0])) <= 0:
+            hull.pop()
+        hull.append(p)
+    return hull
+
+
+def _on_hull(hull, x):
+    """The hull's height at x (straight between vertices)."""
+    for a, b in zip(hull, hull[1:]):
+        if b[0] >= x:
+            return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])
+    return hull[-1][1]
+
+
+def clock_line(points):
+    """(slope, intercept) of a clock line under (frame number, host time) points, or None.
+
+    Every host stamp is late by some amount >= 0, so the earliest stamps mark the clock and late
+    ones must not pull it. The lower convex hull of the points lies between the true line and the
+    earliest stamps; the line is read off the hull at a quarter and three quarters of the way
+    through the points, far enough apart that a few ms there change the slope very little.
+    """
+    if len(points) < 2:
+        return None
+    hull = lower_hull(points)
+    x0, x1 = points[0][0], points[-1][0]
+    a, b = x0 + (x1 - x0) / 4, x0 + 3 * (x1 - x0) / 4
+    slope = (_on_hull(hull, b) - _on_hull(hull, a)) / (b - a)
+    return slope, _on_hull(hull, a) - slope * a
+
+
+class FrameTimer:
+    """Steady frame times for a live source, whose frames are stamped when they reach the computer.
+
+    A host stamp is late by a varying amount (the operating system hands a frame over a few ms, at
+    times tens of ms, after it was taken), and acceleration, a second derivative, is very sensitive
+    to that: on a jittery computer raw stamps put errors of whole m/s2 into it. The camera itself
+    runs at a steady rate, so each frame's time is taken from its frame number instead:
+      - the frame period is the slope of clock_line() through the host stamps of the last
+        HISTORY_S (the nominal period until FIT_AFTER_S of frames have arrived);
+      - each frame's time is the previous frame's time plus the period times the frame-number
+        step, nudged towards the clock line so that the times follow the host clock over minutes
+        (time constant PULL_S) without taking on its jitter.
+    A missing frame number (a frame dropped on the way) gives a time step of two periods, so
+    AccelStream sees the gap. Times are in ms on the host clock, like the stamps, and rounded to
+    0.001 ms. The same stamps always give the same times, so a live trial measured again from
+    raw.avi + raw_timestamps.csv gives the same records.
+    Not seen: a frame the camera itself skipped without the frame number showing it.
+    """
+
+    HISTORY_S = 6.0
+    FIT_AFTER_S = 1.0
+    PULL_S = 60.0
+
+    def __init__(self, fps):
+        self.nominal_ms = 1000.0 / fps
+        self.points = collections.deque(maxlen=max(2, int(round(self.HISTORY_S * fps))))
+        self.fit_after = max(2, int(round(self.FIT_AFTER_S * fps)))
+        self.last = None             # (frame number, time)
+        self.period_ms = self.nominal_ms
+        self.lateness, self.missing = [], 0
+
+    def add(self, frame, host_ms):
+        """The steady time (ms) for frame number `frame`, stamped host_ms on arrival."""
+        frame, host_ms = int(frame), float(host_ms)
+        if self.last is not None and frame <= self.last[0]:
+            raise ValueError(f"frame numbers must increase: {frame} after {self.last[0]}")
+        self.points.append((frame, host_ms))
+        line = clock_line(self.points)
+        if line is not None and frame - self.points[0][0] + 1 >= self.fit_after and line[0] > 0:
+            self.period_ms = line[0]
+        on_line = host_ms if line is None else line[0] * frame + line[1]
+        self.lateness.append(host_ms - on_line)
+        if self.last is None:
+            t = host_ms
+        else:
+            step = frame - self.last[0]
+            self.missing += step - 1
+            ahead = self.last[1] + self.period_ms * step
+            pull = min(1.0, self.period_ms * step / (self.PULL_S * 1000))
+            t = max(ahead + pull * (on_line - ahead), self.last[1] + 0.5 * self.period_ms * step)
+        t = round(t, 3)
+        self.last = (frame, t)
+        return t
+
+    def stats(self):
+        return {"frame_period_ms": round(self.period_ms, 4), "fps": round(1000 / self.period_ms, 3),
+                "stamp_lateness_ms": spread(self.lateness), "frames_missing": self.missing}
+
+
+def spread(values):
+    """{p50, p95, max} of the values, rounded to 0.01; None if there are none."""
+    v = np.asarray([x for x in values if x is not None], float)
+    if v.size == 0:
+        return None
+    return {"p50": round(float(np.percentile(v, 50)), 2), "p95": round(float(np.percentile(v, 95)), 2),
+            "max": round(float(v.max()), 2)}
 
 
 class RecordError(Exception):
