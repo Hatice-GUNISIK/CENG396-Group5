@@ -1316,20 +1316,32 @@ class LiveTrack(unittest.TestCase):
         self.assertEqual((meta["timing_basis"], meta["source"]["kind"]), ("host_clock", "simulated_live"))
         self.assertIn("origin_unix_ms", meta["source"])
         self.assertEqual(len(live_recs), len(file_recs))
-        agree, diffs = [], []
         for f, l in zip(file_recs, live_recs):
             self.assertEqual((l["video_frame"], l["status"], l["timing_basis"]), (f["video_frame"], f["status"], "host_clock"))
             self.assertAlmostEqual(l["source_t_ms"], f["source_t_ms"], delta=250)
             for a, b in zip(f["markers"], l["markers"]):
                 self.assertEqual((b["x_mm"], b["valid"], b["reason"]), (a["x_mm"], a["valid"], a["reason"]),
                                  (f["video_frame"], a["name"]))
-                # Same positions, but host frame times: a frame delivered late can move in or out
-                # of a neighbour's window, so the acceleration may differ a little around it.
-                agree.append(b["accel_valid"] == a["accel_valid"])
-                if a["accel_valid"] and b["accel_valid"]:
-                    diffs.append(abs(b["ax_m_s2"] - a["ax_m_s2"]))
-        self.assertGreater(np.mean(agree), 0.97)
-        self.assertLess(np.percentile(diffs, 90), 0.05)
+        # The acceleration uses the host times of the live frames. A frame delivered late moves in or
+        # out of its neighbours' windows, so the acceleration differs from the file path around it,
+        # by how much depends on the computer. What must hold everywhere: it is exactly what the
+        # acceleration filter gives for these positions at these times.
+        cfg = core.load_config(HERE / "config.json")
+        stream, again_accel = core.AccelStream(cfg, cfg["targets"]), []
+        for r in live_recs:
+            again_accel += stream.push(r["source_t_ms"], {m["name"]: m["x_mm"] for m in r["markers"]})
+        again_accel += stream.finish()
+        self.assertEqual(len(again_accel), len(live_recs))
+        for r, (_, acc) in zip(live_recs, again_accel):
+            for m in r["markers"]:
+                self.assertEqual({k: m[k] for k in ("vx_mm_s", "ax_m_s2", "accel_valid", "accel_reason")},
+                                 acc[m["name"]], (r["video_frame"], m["name"]))
+        late = [r["source_t_ms"] - f["source_t_ms"] for f, r in zip(file_recs, live_recs)]
+        same = np.mean([a["accel_valid"] == b["accel_valid"] for f, l in zip(file_recs, live_recs)
+                        for a, b in zip(f["markers"], l["markers"])])
+        print(f"\n  simulated live on this computer: frames delivered {np.median(late):.1f} ms late "
+              f"(median), {np.percentile(late, 95):.1f} ms (95th percentile), {max(late):.1f} ms at most; "
+              f"acceleration validity as in the file path for {same:.0%} of values", file=sys.__stderr__)
 
         self.assertEqual(quiet(track.main, ["trials/live/raw.avi", "--timestamps", "trials/live/raw_timestamps.csv",
                                             *common, "--trial-id", "again"]), 0)
