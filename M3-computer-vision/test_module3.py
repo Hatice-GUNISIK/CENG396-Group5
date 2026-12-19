@@ -4,9 +4,11 @@ import csv
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -444,6 +446,155 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual([(e["type"], e["id"]) for e in events],
                          [("marker_lost", 23), ("marker_recovered", 23),
                           ("marker_lost", 1), ("marker_recovered", 1)])
+
+
+def marker(name, i, x=None, conf=0.0, reason="missing", ax=None, vx=None, accel_reason="gap_in_window"):
+    """A marker entry; valid when x is given, its acceleration valid when ax is given."""
+    return {"name": name, "id": i, "x_mm": x, "valid": x is not None,
+            "confidence": conf if x is not None else 0.0, "reason": "ok" if x is not None else reason,
+            "vx_mm_s": vx, "ax_m_s2": ax, "accel_valid": ax is not None,
+            "accel_reason": "ok" if ax is not None else accel_reason}
+
+
+class Record(unittest.TestCase):
+    def setUp(self):
+        self.cfg = core.load_config(HERE / "config.json")
+        self.targets = list(self.cfg["targets"].items())
+
+    def markers(self, **over):
+        out = [marker(n, i, x=1.5, conf=0.9, ax=0.2, vx=3.0) for n, i in self.targets]
+        for n, m in over.items():
+            out[[t[0] for t in self.targets].index(n)] = m
+        return out
+
+    def build(self, markers=None, **kw):
+        args = dict(trial_id="t", frame_id=4, video_frame=34, source_t_ms=1100.0, t0_ms=1000.0,
+                    timing_basis="video_timestamps", markers=markers or self.markers(), events=[])
+        args.update(kw)
+        return core.build_record(self.cfg, **args)
+
+    def test_fields_and_elapsed_time(self):
+        rec = self.build(events=[{"type": "marker_lost", "id": 23, "frame_id": 4, "t_ms": 100.0}])
+        self.assertEqual(list(rec), ["type", "schema_version", "source", "trial_id", "frame_id", "video_frame",
+                                     "t_ms", "source_t_ms", "timing_basis", "status", "markers", "events"])
+        self.assertEqual((rec["type"], rec["schema_version"], rec["source"]), ("measurement", 1, "cv"))
+        self.assertEqual((rec["t_ms"], rec["source_t_ms"], rec["status"]), (100.0, 1100.0, "ok"))
+        self.assertEqual([m["name"] for m in rec["markers"]], [n for n, _ in self.targets])
+        self.assertEqual(list(rec["markers"][0]), list(core.MARKER_KEYS))
+        json.dumps(rec, allow_nan=False)
+
+    def test_status_precedence(self):
+        lost = {n: marker(n, i, reason="reference_lost") for n, i in self.targets}
+        self.assertEqual(self.build(self.markers(**lost))["status"], "reference_lost")
+        moved = {n: marker(n, i, reason="reference_moved") for n, i in self.targets}
+        self.assertEqual(self.build(self.markers(**moved))["status"], "reference_moved")
+        self.assertEqual(self.build(self.markers(FLOOR_2=marker("FLOOR_2", 22)))["status"], "degraded")
+        self.assertEqual(self.build(status="ok")["status"], "ok")
+        # A target already missing keeps its own reason when the references go too.
+        lost["BASE"] = marker("BASE", 10)
+        self.assertEqual(self.build(self.markers(**lost))["status"], "reference_lost")
+        gone = {n: marker(n, i) for n, i in self.targets}
+        self.assertEqual(self.build(self.markers(**gone), status="reference_lost")["status"], "reference_lost")
+        self.assertEqual(self.build(self.markers(**gone))["status"], "degraded")
+        for status, markers in [("ok", self.markers(FLOOR_2=marker("FLOOR_2", 22))),
+                                ("degraded", self.markers()),
+                                ("reference_lost", self.markers(FLOOR_2=marker("FLOOR_2", 22))),
+                                ("degraded", self.markers(**lost)),
+                                ("reference_moved", self.markers(**lost)),
+                                ("fine", self.markers()),
+                                (None, self.markers(**{**moved, "BASE": marker("BASE", 10, reason="reference_lost")}))]:
+            with self.subTest(status), self.assertRaises(core.RecordError):
+                self.build(markers, status=status)
+
+    def test_rejects_inconsistent_records(self):
+        bad = {
+            "wrong order": self.markers()[::-1],
+            "missing target": self.markers()[:3],
+            "wrong id": self.markers(BASE=marker("BASE", 11, x=1.0, conf=0.9)),
+            "valid without value": self.markers(BASE={**marker("BASE", 10, x=1.0), "x_mm": None}),
+            "invalid with value 0": self.markers(BASE={**marker("BASE", 10), "x_mm": 0.0}),
+            "invalid with confidence": self.markers(BASE={**marker("BASE", 10), "confidence": 0.4}),
+            "invalid called ok": self.markers(BASE={**marker("BASE", 10), "reason": "ok"}),
+            "valid with a reason": self.markers(BASE={**marker("BASE", 10, x=1.0), "reason": "missing"}),
+            "not finite": self.markers(BASE=marker("BASE", 10, x=float("nan"))),
+            "confidence above 1": self.markers(BASE=marker("BASE", 10, x=1.0, conf=1.5)),
+            "valid flag not bool": self.markers(BASE={**marker("BASE", 10, x=1.0), "valid": 1}),
+            "accel valid without value": self.markers(BASE={**marker("BASE", 10, x=1.0, ax=0.1, vx=1.0),
+                                                             "ax_m_s2": None}),
+            "accel invalid with value": self.markers(BASE={**marker("BASE", 10, x=1.0), "ax_m_s2": 0.0}),
+            "accel without position": self.markers(BASE={**marker("BASE", 10, ax=0.1, vx=1.0)}),
+            "unknown field": self.markers(BASE={**marker("BASE", 10, x=1.0), "extra": 1}),
+            "missing field": self.markers(BASE={k: v for k, v in marker("BASE", 10).items() if k != "vx_mm_s"}),
+        }
+        for what, markers in bad.items():
+            with self.subTest(what), self.assertRaises(core.RecordError):
+                self.build(markers)
+        for what, kw in {"negative frame": {"frame_id": -1}, "time before zero": {"t0_ms": 2000.0},
+                         "bool frame": {"frame_id": True}, "empty trial": {"trial_id": ""},
+                         "bad event": {"events": [{"type": "marker_gone", "id": 23}]},
+                         "event id": {"events": [{"type": "marker_lost", "id": 99, "frame_id": 4,
+                                                  "t_ms": 100.0}]},
+                         "nan time": {"source_t_ms": float("inf")}}.items():
+            with self.subTest(what), self.assertRaises(core.RecordError):
+                self.build(**kw)
+
+    def test_track_writes_every_record_through_build_record(self):
+        old = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                quiet(syn.main)
+                with mock.patch.object(core, "build_record", wraps=core.build_record) as spy:
+                    self.assertEqual(quiet(track.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM),
+                                                        "--zero-at", "0", "--no-window", "--trial-id", "t"]), 0)
+                lines = Path("trials/t/measurements.jsonl").read_text(encoding="utf-8").splitlines()
+            finally:
+                os.chdir(old)
+        self.assertGreater(len(lines), 100)
+        self.assertEqual(spy.call_count, len(lines))
+
+
+class ModuleFourContract(unittest.TestCase):
+    """Records go through Module 4's own reader (M4-digital-twin/app/adapters/cv.py) without rejection."""
+
+    def setUp(self):
+        root = HERE.parent / "M4-digital-twin"
+        if not (root / "app" / "adapters" / "cv.py").is_file():
+            self.skipTest("Module 4 code is not next to this folder")
+        sys.path.insert(0, str(root))
+        self.addCleanup(sys.path.remove, str(root))
+        from app.adapters.cv import CvRecordAdapter
+        from app.clockmap import ClockMap, ClockRegistry
+        self.adapters = [CvRecordAdapter(ClockRegistry()),
+                         CvRecordAdapter(ClockRegistry([ClockMap("m", ("cv", "cv_mock"))]))]
+
+    def check(self, recs):
+        self.assertTrue(recs)
+        for adapter in self.adapters:
+            for r in recs:
+                raw = adapter.normalize(json.loads(json.dumps(r)))
+                self.assertEqual(raw.rejected, [], (r["frame_id"], raw.rejected))
+                got = {s.channel: s for s in raw.samples}
+                self.assertEqual(sorted(got), sorted(m["name"] for m in r["markers"]))
+                for m in r["markers"]:
+                    self.assertEqual((got[m["name"]].valid, got[m["name"]].value), (m["valid"], m["x_mm"]))
+                kinds = [e.kind for e in raw.events if e.kind != "source_state"]
+                self.assertEqual(kinds, [e["type"] for e in r["events"]])
+
+    def test_track_records(self):
+        old = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                quiet(syn.main)
+                quiet(track.main, ["synthetic.mp4", "--ref-mm", str(syn.REF_MM), "--zero-at", "0",
+                                   "--no-window", "--trial-id", "t"])
+                recs = [json.loads(s) for s in
+                        Path("trials/t/measurements.jsonl").read_text(encoding="utf-8").splitlines()]
+            finally:
+                os.chdir(old)
+        self.assertIn("reference_lost", {r["status"] for r in recs})
+        self.check(recs)
 
 
 def quiet(fn, *a):

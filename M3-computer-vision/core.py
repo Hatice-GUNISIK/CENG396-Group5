@@ -495,6 +495,90 @@ class AccelStream:
             self.base += drop
 
 
+class RecordError(Exception):
+    """A record that breaks the schema. It is a program error, so it stops the trial."""
+
+
+MARKER_KEYS = ("name", "id", "x_mm", "valid", "confidence", "reason",
+               "vx_mm_s", "ax_m_s2", "accel_valid", "accel_reason")
+REFERENCE_REASONS = ("reference_lost", "reference_moved")
+EVENT_TYPES = ("marker_lost", "marker_recovered")
+
+
+def build_record(cfg, *, trial_id, frame_id, video_frame, source_t_ms, t0_ms, timing_basis,
+                 markers, events, status=None, source="cv"):  # F14
+    """The one `type: measurement` record (schema_version 1) that every producer writes or sends.
+
+    t_ms is the time since the trial's first record (source_t_ms - t0_ms). Markers come in config
+    target order, each with every field of MARKER_KEYS. A valid value is a finite number; an
+    invalid one is None (never 0) with a reason other than "ok", and confidence 0. An
+    acceleration needs a valid position in the same frame. Status precedence: reference_lost /
+    reference_moved (every target invalid), degraded (some invalid), ok (all valid). Without a
+    status it is taken from the markers; a given one must agree. Raises RecordError on any breach.
+    """
+    def fail(msg):
+        raise RecordError(f"frame {frame_id}: {msg}")
+
+    if not (isinstance(trial_id, str) and trial_id and isinstance(source, str) and source):
+        fail("trial_id and source must be non-empty strings")
+    for name, v in (("frame_id", frame_id), ("video_frame", video_frame)):
+        if not (isinstance(v, int) and not isinstance(v, bool) and v >= 0):
+            fail(f"{name} must be a non-negative integer")
+    if not (_is_number(source_t_ms) and _is_number(t0_ms) and source_t_ms >= t0_ms):
+        fail("times must be finite and not before the first record")
+    if not (isinstance(timing_basis, str) and timing_basis):
+        fail("timing_basis must be a non-empty string")
+
+    targets = list(cfg["targets"].items())
+    if [(m.get("name"), m.get("id")) for m in markers] != targets:
+        fail(f"markers must be exactly {targets}, in that order")
+    out = []
+    for m in markers:
+        if set(m) != set(MARKER_KEYS):
+            fail(f"{m['name']} fields {sorted(m)} are not {sorted(MARKER_KEYS)}")
+        m = {k: m[k] for k in MARKER_KEYS}
+        for flag, value, reason in (("valid", "x_mm", "reason"), ("accel_valid", "ax_m_s2", "accel_reason")):
+            if not isinstance(m[flag], bool):
+                fail(f"{m['name']} {flag} must be true or false")
+            if not (isinstance(m[reason], str) and m[reason]):
+                fail(f"{m['name']} {reason} must be a non-empty string")
+            if m[flag] != (m[reason] == "ok"):
+                fail(f"{m['name']} {reason} {m[reason]!r} disagrees with {flag}")
+            if m[flag] != _is_number(m[value]) or (not m[flag] and m[value] is not None):
+                fail(f"{m['name']} {value} must be a finite number when valid and null when not")
+        if m["accel_valid"] != _is_number(m["vx_mm_s"]) or (not m["accel_valid"] and m["vx_mm_s"] is not None):
+            fail(f"{m['name']} vx_mm_s must follow accel_valid")
+        if m["accel_valid"] and not m["valid"]:
+            fail(f"{m['name']} has an acceleration without a position")
+        if not (_is_number(m["confidence"]) and 0 <= m["confidence"] <= 1):
+            fail(f"{m['name']} confidence must be within 0..1")
+        if not m["valid"] and m["confidence"] != 0:
+            fail(f"{m['name']} is invalid, so its confidence must be 0")
+        out.append(m)
+
+    # A target that was already missing keeps its own reason when the references are lost too,
+    # so a reference status cannot always be read from the markers; given, it is checked.
+    ref = {m["reason"] for m in out} & set(REFERENCE_REASONS)
+    if len(ref) > 1:
+        fail(f"two reference problems {sorted(ref)} in one frame")
+    if status is None:
+        status = ref.pop() if ref else "ok" if all(m["valid"] for m in out) else "degraded"
+    elif status in REFERENCE_REASONS:
+        if any(m["valid"] for m in out) or ref - {status}:
+            fail(f"status {status!r} needs every target invalid and no other reference reason")
+    elif status not in ("ok", "degraded") or ref or (status == "ok") != all(m["valid"] for m in out):
+        fail(f"status {status!r} disagrees with the markers")
+
+    ids = set(cfg["references"].values()) | set(cfg["targets"].values())
+    for e in events:
+        if not (isinstance(e, dict) and e.get("type") in EVENT_TYPES and e.get("id") in ids):
+            fail(f"unknown event {e!r}")
+    return {"type": "measurement", "schema_version": 1, "source": source, "trial_id": trial_id,
+            "frame_id": frame_id, "video_frame": video_frame, "t_ms": source_t_ms - t0_ms,
+            "source_t_ms": source_t_ms, "timing_basis": timing_basis, "status": status,
+            "markers": out, "events": list(events)}
+
+
 class LossTracker:  # F13
     """One marker_lost event after N bad frames in a row; one marker_recovered on return."""
 
