@@ -266,6 +266,14 @@ class Acceleration(unittest.TestCase):
         self.assertGreater(r["gain_at_hz"]["2"], 0.9)
         self.assertLess(r["noise_m_s2"]["A"], 0.01)
 
+    def test_response_counts_the_frames_the_stream_uses(self):
+        for fps in (24, 30, 60):
+            for h in (0.1, 0.11, 0.12, 0.15, 0.2):
+                cfg = dict(self.cfg, accel_half_window_s=h)
+                t = np.arange(120) * 1000 / fps / 1000       # as the stream sees them
+                used = int(np.sum(np.abs(t - t[60]) <= h + 1e-6))
+                self.assertEqual(core.accel_response(cfg, fps)["frames_in_window"], used, (fps, h))
+
 
 class EndToEnd(unittest.TestCase):
     def test_video_to_files(self):

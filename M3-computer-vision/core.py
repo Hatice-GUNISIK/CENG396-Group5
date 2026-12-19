@@ -305,7 +305,8 @@ def accel_response(cfg, fps, noise_mm=None, freqs_hz=(0.5, 1, 2, 3, 5)):
     gain: measured / true amplitude for a sine at each frequency (1.0 = exact).
     noise_m_s2: acceleration noise that a still position noise of noise_mm would give.
     """
-    k = int(round(cfg["accel_half_window_s"] * fps))
+    # Same frames as AccelStream takes (|t - tc| <= h), not h * fps rounded.
+    k = int(math.floor(cfg["accel_half_window_s"] * fps + 1e-6 * fps))
     t = np.arange(-k, k + 1) / fps
     w = 2 * np.linalg.pinv(np.vander(t, cfg["accel_poly_order"] + 1, increasing=True))[2]
     gain = {str(f): round(float(w @ np.cos(2 * np.pi * f * t) / -(2 * np.pi * f) ** 2), 3) for f in freqs_hz}
