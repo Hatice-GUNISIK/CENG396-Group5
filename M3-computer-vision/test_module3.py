@@ -462,6 +462,19 @@ class LiveTiming(unittest.TestCase):
         self.assertTrue(np.all(np.abs(steps - 40) < 0.2), (steps.min(), steps.max()))
         self.assertAlmostEqual(timer.stats()["fps"], 25, delta=0.05)
 
+    def test_summary_warns_when_the_camera_rate_is_off(self):
+        for rate, warned in ((25 / 30, True), (1.0, False)):
+            frames, _, host = late_stamps(30, 5, "15", seed=12, rate=rate)
+            _, timer = self.timed(30, frames, host)
+            timing, warnings = track.timing_summary("host_clock_fitted", 30, [0.0, 1.0, 2.0], timer, None)
+            self.assertEqual((timing["frames_processed"], timing["processing_fps"]), (3, 1.0))
+            self.assertEqual(len(warnings), int(warned), warnings)
+            if warned:
+                self.assertIn("not the 30 fps", warnings[0])
+        timing, warnings = track.timing_summary("video_timestamps", 30, [], None, None)
+        self.assertEqual((timing, warnings), ({"basis": "video_timestamps", "frames_processed": 0,
+                                               "processing_fps": None}, []))
+
     def test_same_stamps_same_times(self):
         frames, _, host = late_stamps(30, 5, "heavy", seed=10)
         self.assertEqual(list(self.timed(30, frames, host)[0]), list(self.timed(30, frames, host)[0]))
