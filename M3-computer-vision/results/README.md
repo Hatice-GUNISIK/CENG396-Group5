@@ -1,23 +1,32 @@
 # Module 3 demonstration runs: acceleration from the camera
 
-Five phone videos (tripod, 30 fps, markers on cardboard, moved by hand along a ruler), processed with
-`track.py --ref-mm 299 --zero-at 1` and the `config.json` in this folder. The videos are in `../videos/`.
+Five phone videos (tripod, 30 fps, markers on cardboard, moved by hand along a ruler), processed on
+macOS (GitHub Actions `macos-latest`, Python 3.12, OpenCV 4.13.0, NumPy 2.0.2) with
+`batch.py --ref-mm 299 --zero-at 1` and `../config.json`. The videos are in
+`../videos/`; each `metadata.json` holds the exact settings and versions.
 
 For each target the program tracks the horizontal position (mm) and **calculates the acceleration (m/s²)**
-from it: a 4th-order polynomial fitted over ±0.2 s around each frame, second derivative. At 30 fps this
-reproduces shaking up to about 2 Hz (95 % of the amplitude at 2 Hz, 79 % at 3 Hz). See the main README.
+from it: a 4th-order polynomial fitted over ±0.11 s around each frame (7 frames at 30 fps), second
+derivative. At 30 fps this keeps 98 % of the amplitude at 3 Hz and 90 % at 5 Hz. See the main README.
 
 **These are demonstration results. The acceleration has not been compared with an accelerometer yet.**
 
 | Folder | What was filmed | Peak \|a\| (m/s²) BASE / F1 / F2 / F3 | What the run shows |
 |---|---|---|---|
-| `Durgun_Module3` | Everything still | 0.005 / 0.003 / 0.003 / 0.004 | Noise floor: RMS 0.001–0.002 m/s² |
-| `Bilinen_Hareket_Module3` | Targets pushed to ruler marks and stopped | 0.55 / 0.60 / 0.62 / 0.72 | A clear acceleration and braking pulse at every start and stop; flat in between |
-| `Referans_Kaybi_Module3` | A reference marker covered | 0.005 / 0.003 / 0.004 / 0.005 | Every value is `null` while a reference is hidden (`reference_lost`), valid again after |
-| `Kat_Kaybi_Module3` | Floor markers covered | 0.007 / 0.026 / 0.061 / 0.097 | Covered markers are `null`; the small pulse at 2.1 s is the card being nudged (floors moved 0.4–1.6 mm) |
-| `Hizli_Hareket_Module3` | Fast back-and-forth motion | 0.34 / 0.35 / 0.48 / 0.62 | **Most fast swings have no value**: blurred frames are rejected, so these peaks are lower than the real ones |
+| `Durgun_Module3` | Everything still | 0.026 / 0.014 / 0.019 / 0.019 | Noise floor: RMS 0.004–0.007 m/s² |
+| `Bilinen_Hareket_Module3` | Targets pushed to ruler marks and stopped | 0.87 / 1.11 / 1.41 / 1.91 | A short burst of acceleration and braking at every push; flat in between |
+| `Referans_Kaybi_Module3` | A reference marker covered | 0.039 / 0.019 / 0.014 / 0.021 | Every value is `null` while a reference is hidden (`reference_lost`), valid again after |
+| `Kat_Kaybi_Module3` | Floor markers covered | 0.029 / 0.059 / 0.153 / 0.229 | Covered markers are `null`; the small pulse at 2.1 s is the card being nudged (floors moved 0.4–1.6 mm) |
+| `Hizli_Hareket_Module3` | Fast back-and-forth motion | 1.12 / 0.86 / 1.21 / 1.51 | **Many fast swings have no value** (acceleration valid in 60–74 % of frames): blurred frames are rejected, so these peaks can be lower than the real ones |
 
-Peak and RMS for every target are in each `summary.json` (`targets.<name>.accel`).
+Peak and RMS for every target are in each `summary.json` (`targets.<name>.accel`), with the main motion
+frequency in `targets.<name>.dominant_frequency`. The hand motions here are slow (main frequency 0.07–0.28 Hz,
+or none for the still videos), so none of the runs warns that the acceleration is shown too low.
+
+Compared with the earlier ±0.2 s window, the noise floor is about 4–5 times higher and the pulses are
+taller and more detailed, because less is smoothed away; the acceleration is valid in more frames,
+because one bad frame now removes 7 frames instead of 13. Which window is closer to the true acceleration
+has not been checked against an accelerometer yet.
 
 Each folder has:
 
@@ -32,9 +41,9 @@ Remake a plot with `python plot.py results/<folder>`.
 
 ## Why a value is missing
 
-- `gap_in_window`: one frame within ±0.2 s has no valid position (blur, hand over the marker, reference
-  hidden). One bad frame therefore removes the acceleration for 13 frames.
-- `edge`: the first and last 0.2 s of a run.
+- `gap_in_window`: one frame within ±0.11 s has no valid position (blur, hand over the marker, reference
+  hidden). One bad frame therefore removes the acceleration for 7 frames.
+- `edge`: the first and last 0.11 s of a run.
 
 To get acceleration during fast shaking, the camera must see the markers sharply while they move:
 60 fps if the phone offers it, plenty of light, short exposure.
@@ -47,8 +56,8 @@ Red ticks under a line are frames where the value is `null`, not 0.
 ![Still](Durgun_Module3/plot.png)
 
 ### Known motion: `Bilinen_Hareket_Module3`
-Each push gives a positive and a negative pulse (speed up, then brake). The upper floors show slightly larger
-pulses than BASE because the card turned a little (about 1.3°) while it was pushed by hand.
+Each push shows as a short burst: speeding up, small hand corrections, then braking. The upper floors show
+larger pulses than BASE because the card turned a little (about 1.3°) while it was pushed by hand.
 ![Known motion](Bilinen_Hareket_Module3/plot.png)
 
 ### Reference loss: `Referans_Kaybi_Module3`
