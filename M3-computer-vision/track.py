@@ -160,9 +160,10 @@ class TrialLog:  # F16, F17, F20
             self.t0 = source_t
         t, frame_id = source_t - self.t0, self.count
         events = loss(frame_id, t)
-        rec = {"type": "measurement", "schema_version": 1, "source": "cv", "trial_id": self.trial_id,
-               "frame_id": frame_id, "video_frame": video_frame, "t_ms": t, "source_t_ms": source_t,
-               "timing_basis": timing, "status": status, "markers": results, "events": events}
+        rec = core.build_record(self.cfg, trial_id=self.trial_id, frame_id=frame_id, video_frame=video_frame,
+                                source_t_ms=source_t, t0_ms=self.t0, timing_basis=timing,
+                                markers=results, events=events, status=status)
+        results = rec["markers"]
         self.jsonl.write(json.dumps(rec, allow_nan=False) + "\n")
         row = [frame_id, video_frame, f"{t:.3f}", f"{source_t:.3f}", status]
         self.t_ms.append(t)
