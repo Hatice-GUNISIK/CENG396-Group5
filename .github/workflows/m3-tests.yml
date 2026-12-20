@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - "M3-computer-vision/**"
+      - "docs/Computer Vision & Tracking/source/**"
       - ".github/workflows/m3-tests.yml"
   pull_request:
     paths:
       - "M3-computer-vision/**"
+      - "docs/Computer Vision & Tracking/source/**"
       - ".github/workflows/m3-tests.yml"
   workflow_dispatch:
 
