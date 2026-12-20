@@ -1,0 +1,17 @@
+{
+  "_comment": "Runnable example: the five recorded videos and the computer-drawn video with its known motion as the reference. Make the synthetic files first (python synthetic.py), then: python session.py session_example.json",
+  "session": "example",
+  "defaults": {"ref_mm": 299, "zero_at": 1},
+  "trials": [
+    {"id": "still", "video": "videos/Durgun_Module3.MOV", "test": "still"},
+    {"id": "known_motion", "video": "videos/Bilinen_Hareket_Module3.MOV",
+     "test": "known motion, the four targets on one hand-pushed card", "rigid": true},
+    {"id": "fast_motion", "video": "videos/Hizli_Hareket_Module3.MOV", "test": "fast hand motion"},
+    {"id": "floor_marker_loss", "video": "videos/Kat_Kaybi_Module3.MOV", "test": "a floor marker covered on purpose"},
+    {"id": "reference_loss", "video": "videos/Referans_Kaybi_Module3.MOV", "test": "a reference marker covered on purpose"},
+    {"id": "synthetic", "video": "synthetic.mp4", "test": "computer-drawn 0.8 Hz sine with its true positions",
+     "ref_mm": 440, "zero_at": 0, "crank_hz": 0.8, "crank_mm": 20,
+     "references": [{"kind": "position", "file": "synthetic_truth.csv", "column": "BASE", "m3_time": "source_t_ms"}],
+     "notes": "The true positions are written per video frame from the start of the video, so the camera time used is source_t_ms."}
+  ]
+}

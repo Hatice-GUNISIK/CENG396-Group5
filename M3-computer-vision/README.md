@@ -360,6 +360,31 @@ Acceleration needs the markers sharp **while they move**. At 3 Hz and ±9 mm the
 - **Before every session:** record 10–20 s with the real motion and run `check_video.py` on it (or
   `--camera N` for a live trial). Fix what it reports first.
 
+## Rig setup checklist
+
+Go through it before the first trial of a session, and again whenever the camera or a marker is touched.
+`track.py` prints `setup_warnings` when the zero is taken (scale, plane and angle checks); they must be
+empty before the trials that count.
+
+1. **References fixed, not on the model:** markers 0 and 1 on a stiff upright board clamped or taped to
+   the table, never to the shaking base or the building. If they move, every target's position is wrong
+   (`reference_moved` catches a turn over 1° or a stretch over 0.5 %, not a small rigid shift).
+2. **One plane:** the reference board's face in the same vertical plane as the target markers' faces
+   (same distance from the camera, within a few mm). A target out of the plane shows as a `Plane check`
+   warning; its displacement is then off by about the size difference shown.
+3. **Axis:** the line from reference 0 to reference 1 parallel to the shaking direction; `+X` points from
+   0 to 1. If the team agrees on the opposite direction, set `x_sign` to −1 in `config.json`.
+4. **Camera from the side and square to the plane:** on a tripod or fixed holder, the image centre near
+   the middle of the markers, no tilt. The two references should look the same size (`Angle check`).
+5. **Framing:** every marker inside the picture with margin over the whole stroke: the stage's ±35 mm plus
+   the crank's amplitude, and the building's top floor swaying more than the base.
+6. **Distance D:** the centre-to-centre distance between markers 0 and 1, measured with a ruler or calipers
+   on the board, written in the session manifest as `ref_mm`.
+7. **Marker size:** `marker_size_mm` in `config.json` equal to the printed black square measured with
+   calipers (the `Scale check` compares it with D).
+8. **Nothing in front:** cables, hands and the crank arm stay out of the line between camera and markers.
+9. **Capture:** the settings of the "Capture guide" above, then a short `check_video.py` run.
+
 ## Compare with a reference: crank, accelerometer, encoder, rigid card
 
 `compare.py` sets a trial's results against something known. Each mode writes its section into
@@ -416,6 +441,43 @@ the RMS difference of a pair grows with their distance apart (0.056 m/s² at 72 
 The card turned between −2.0° and +2.0° while pushed, and that turning accounts for 99.5 % of the
 differences. What is left is 0.0043 m/s² RMS (0.0076 m/s² while the card moves, peak 0.030 m/s²),
 close to the still noise. A demonstration with hand pushes, not a validation.
+
+## Process a whole session in one command
+
+    python session.py session_example.json                 the five videos + the synthetic one (run synthetic.py first)
+    python session.py trials/<day>/session.json --dry-run  check a manifest, list the steps, run nothing
+    python session.py trials/<day>/session.json            run everything
+    python session.py trials/<day>/session.json --only crank_2hz,crank_3hz --out trials/<day>_again
+
+A session manifest (JSON; start from `session_template.json`) lists the trials of a recording day: the
+video (or `live_trial`, a live trial's folder, whose `raw.avi` and `raw_timestamps.csv` are then measured
+again), a free-text `test` type, the scale (`ref_mm`, the distance D, or `mm_per_px`), `zero_at`, the
+crank's `crank_hz` and `crank_mm`, `rigid` for a test card, and `references` (each with `kind` `accel` or
+`position`, `file`, and the options of `compare.py`: `column`, `sign`, `sensor`, `max_lag_s`, `ref_offset_s`,
+`m3_time`, `target`, `no_smooth`). `defaults` applies to every trial unless the trial sets the key itself;
+`config`, `calibration`, `target` (default BASE), `check` (default true) and `save_video` can also be set.
+Paths are relative to the manifest. Keys starting with `_` are comments. A typo in a key, a missing
+scale or zero, or two trials with the same id stop it before anything runs.
+
+For every trial, in order: `check_video.py` (unless `check` is false or `--no-check`), `track.py
+--no-window`, `plot.py`, then `compare.py sine` (when `crank_hz` is given, or `sine` is true), one
+`compare.py accel`/`position` per reference, and `compare.py rigid` (when `rigid` is true). A trial that
+fails does not stop the others; if tracking fails, its plot and comparisons are skipped. "Not suitable"
+from the capture check is reported, and the trial still runs.
+
+Output in `--out` (default `trials/<session>_<date-time>/`): one trial folder per trial (as from
+`track.py`, with each reference's result in `reference_<n>/`), `logs/<id>.log` (everything each tool
+printed) and `logs/<id>_check.json`, and:
+
+- `session_report.md`: a summary table (capture check, position and acceleration valid share, peak and
+  RMS acceleration, main frequency of the trial's target, one line per comparison, number of warnings,
+  failed steps), then per trial a table for every target, the comparisons, all warnings (setup, window,
+  motion, comparison) and links to the plots. A missing value is `n/a`, never 0.
+- `session_results.json`: the same in JSON, for further tables.
+
+Exit code 0 when every step of every trial worked, else 1. For a live trial the capture check sees the
+raw recording's evenly spaced frame times, so its timing lines say nothing about the live camera; the
+live trial's own `summary.json > timing` does.
 
 ## Output: `trials/<trial_id>/`
 
