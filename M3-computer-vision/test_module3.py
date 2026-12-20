@@ -1,6 +1,7 @@
 """Run with: python -m unittest -v"""
 import contextlib
 import csv
+import datetime
 import io
 import json
 import math
@@ -30,6 +31,7 @@ import mock_records
 import publish
 import quality
 import run_live_demo
+import session
 import sources
 import synthetic as syn
 import synthetic_lens as syl
@@ -1294,6 +1296,234 @@ class Batch(unittest.TestCase):
             got = json.loads((Path(d) / name / "summary.json").read_text(encoding="utf-8"))
         want = json.loads((saved / "summary.json").read_text(encoding="utf-8"))
         close_enough(self, got, want)
+
+
+class SessionManifest(unittest.TestCase):
+    """session.py: reading and checking the manifest, and the commands it makes."""
+
+    def write(self, d, data, name="session.json"):
+        p = Path(d) / name
+        p.write_text(json.dumps(data), encoding="utf-8")
+        return p
+
+    def test_defaults_paths_and_comments(self):
+        with tempfile.TemporaryDirectory() as d:
+            elsewhere = Path(d).resolve().parent / "phone.csv"     # absolute: kept as it is
+            p = self.write(d, {"_comment": "ignored", "session": "day1",
+                               "defaults": {"ref_mm": 299, "zero_at": 1, "_why": "measured"},
+                               "trials": [{"id": "a", "video": "v/a.MOV", "_how": "x"},
+                                          {"id": "b", "live_trial": "live/b", "zero_at": 0, "mm_per_px": 0.5,
+                                           "ref_mm": None, "crank_hz": 2, "crank_mm": 9, "rigid": True,
+                                           "across_mm": {"BASE": 0, "FLOOR_1": 72.5},
+                                           "references": [{"kind": "accel", "file": str(elsewhere), "sign": -1,
+                                                           "sensor": "BASE", "max_lag_s": 0.5}]}]})
+            s = session.load_manifest(p)
+            base = Path(d).resolve()
+            a, b = s["trials"]
+            self.assertEqual(s["session"], "day1")
+            self.assertEqual((a["video"], a["ref_mm"], a["zero_at"], a["check"], a["target"]),
+                             (base / "v" / "a.MOV", 299.0, 1.0, True, "BASE"))
+            self.assertEqual((b["video"], b["timestamps"]), (base / "live" / "b" / "raw.avi",
+                                                            base / "live" / "b" / "raw_timestamps.csv"))
+            self.assertEqual((b["ref_mm"], b["mm_per_px"], b["zero_at"]), (None, 0.5, 0.0), "trial overrides defaults")
+            self.assertEqual(b["across_mm"], "BASE=0,FLOOR_1=72.5")
+            r = b["references"][0]
+            self.assertEqual((r["kind"], r["file"], r["sign"], r["max_lag_s"], r["m3_time"]),
+                             ("accel", elsewhere, -1.0, 0.5, "t_ms"))
+            self.assertEqual(session.load_manifest(self.write(d, {"trials": [{"id": "a", "video": "a.MOV",
+                                                                               "ref_mm": 1, "zero_at": 0}]},
+                                                              "named.json"))["session"], "named", "file name")
+
+    def test_mistakes_are_named(self):
+        ok = {"id": "a", "video": "a.MOV", "ref_mm": 299, "zero_at": 1}
+        cases = [({"trials": []}, "non-empty"),
+                 ({"trials": [ok], "extra": 1}, "extra"),
+                 ({"trials": [{**ok, "crank_hzz": 2}]}, "crank_hzz"),
+                 ({"trials": [ok, {**ok, "id": "A"}]}, "twice"),
+                 ({"trials": [{**ok, "id": "a b"}]}, "folder name"),
+                 ({"trials": [{k: v for k, v in ok.items() if k != "ref_mm"}]}, "ref_mm"),
+                 ({"trials": [{**ok, "mm_per_px": 0.5}]}, "one of them"),
+                 ({"trials": [{k: v for k, v in ok.items() if k != "zero_at"}]}, "zero_at"),
+                 ({"trials": [{**ok, "ref_mm": -3}]}, "positive"),
+                 ({"trials": [{**ok, "ref_mm": "299"}]}, "number"),
+                 ({"trials": [{**ok, "rigid": "yes"}]}, "true or false"),
+                 ({"trials": [{**ok, "live_trial": "x"}]}, "one of them"),
+                 ({"trials": [{**ok, "references": [{"kind": "imu", "file": "x"}]}]}, "kind"),
+                 ({"trials": [{**ok, "references": [{"kind": "position", "file": "x", "sensor": "BASE"}]}]},
+                  "only for an accel"),
+                 ({"trials": [{**ok, "references": [{"kind": "accel", "file": "x", "sign": 2}]}]}, "sign"),
+                 ({"trials": [{**ok, "references": [{"kind": "accel"}]}]}, "file"),
+                 ({"defaults": {"video": "x"}, "trials": [ok]}, "defaults")]
+        with tempfile.TemporaryDirectory() as d:
+            for data, words in cases:
+                with self.subTest(words=words):
+                    with self.assertRaises(session.ManifestError) as e:
+                        session.load_manifest(self.write(d, data))
+                    self.assertIn(words, str(e.exception))
+            (Path(d) / "bad.json").write_text("{not json", encoding="utf-8")
+            with self.assertRaises(session.ManifestError):
+                session.load_manifest(Path(d) / "bad.json")
+
+    def test_steps(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.write(d, {"defaults": {"ref_mm": 299, "zero_at": 1}, "trials": [
+                {"id": "plain", "video": "a.MOV", "check": False},
+                {"id": "full", "live_trial": "live/x", "calibration": "cal.json", "save_video": True,
+                 "crank_hz": 2, "crank_mm": 9, "rigid": True, "target": "FLOOR_1",
+                 "references": [{"kind": "accel", "file": "p1.csv", "column": "ax"},
+                                {"kind": "accel", "file": "m2.ndjson", "sensor": "BASE", "target": "BASE",
+                                 "no_smooth": True}]}]})
+            plain, full = session.load_manifest(p)["trials"]
+            out = Path(d) / "out"
+            steps = session.steps_for(plain, out)
+            self.assertEqual([s["name"] for s in steps], ["track", "plot"], "no check, nothing to compare")
+            self.assertEqual(steps[0]["argv"], [str(plain["video"]), "--zero-at", "1", "--no-window", "--out",
+                                                str(out), "--trial-id", "plain", "--ref-mm", "299"])
+            steps = session.steps_for(full, out)
+            names = [s["name"] for s in steps]
+            self.assertEqual(names, ["check", "track", "plot", "compare sine", "compare accel (p1.csv)",
+                                     "compare accel (m2.ndjson)", "compare rigid"])
+            track_argv = steps[1]["argv"]
+            for flag in ("--timestamps", "--calibration", "--save-video"):
+                self.assertIn(flag, track_argv)
+            self.assertEqual(steps[3]["argv"][-6:], ["--target", "FLOOR_1", "--crank-hz", "2", "--crank-mm", "9"])
+            ref1, ref2 = steps[4], steps[5]
+            self.assertNotEqual(ref1["report"], ref2["report"], "two references of a kind keep both results")
+            self.assertIn("--column", ref1["argv"])
+            self.assertEqual(ref2["argv"][ref2["argv"].index("--target") + 1], "BASE")
+            self.assertIn("--no-smooth", ref2["argv"])
+            for s in steps:       # every command is accepted by the tool's own parser
+                if s["tool"] == "compare":
+                    compare.build_parser().parse_args(s["argv"])
+
+    def test_template_and_example(self):
+        with self.assertRaises(session.ManifestError) as e:
+            session.load_manifest(HERE / "session_template.json")
+        self.assertIn("ref_mm", str(e.exception), "the template must not run with an unmeasured D")
+        data = json.loads((HERE / "session_template.json").read_text(encoding="utf-8"))
+        data["defaults"]["ref_mm"] = 299
+        with tempfile.TemporaryDirectory() as d:
+            s = session.load_manifest(self.write(d, data))
+        self.assertGreaterEqual(len(s["trials"]), 8)
+        self.assertTrue(any(t["references"] for t in s["trials"]))
+        ex = session.load_manifest(HERE / "session_example.json")
+        videos = [t["video"] for t in ex["trials"]]
+        for v in videos[:5]:
+            self.assertTrue(v.is_file(), v)
+        self.assertEqual(sum(1 for t in ex["trials"] if t["references"]), 1)
+
+    def test_report_never_shows_a_missing_value_as_zero(self):
+        row = {"id": "t1", "test": "crank", "video": "v.MOV", "notes": "", "ref_mm": 299.0, "mm_per_px": None,
+               "crank_hz": 2.0, "crank_mm": 9.0, "target": "BASE", "calibration": None, "ok": False,
+               "steps": [{"name": "track", "ok": True, "seconds": 3.0, "error": None},
+                         {"name": "compare sine", "ok": False, "seconds": 0.1, "error": "ERROR: no motion"}],
+               "check": {"suitable": False, "problems": ["BASE: acceleration possible in 50% of frames"],
+                         "acceleration_usable": {"BASE": 0.5}},
+               "frames": 100, "stop_reason": "end_of_video",
+               "targets": {"BASE": {"position_valid": 0.9, "accel_valid": 0.0, "peak_abs_m_s2": None,
+                                    "rms_m_s2": None, "range_mm": 1.5, "main_hz": None,
+                                    "main_amplitude_mm": None, "main_reason": "no_motion"}},
+               "comparisons": [{"mode": "sine", "step": "compare sine", "ok": False, "result": None,
+                                "report": "t1/compare_report.json"}],
+               "warnings": ["Plane check: FLOOR_3 looks +4.0% in size"], "files": {"plot.png": "t1/plot.png"}}
+        text = session.render_report({"session": "s", "manifest": Path("s.json")}, [row],
+                                     datetime.datetime(2026, 12, 20, 10, 0), 5.0)
+        summary_line = next(ln for ln in text.splitlines() if ln.startswith("| t1 "))
+        cells = [c.strip() for c in summary_line.strip("|").split("|")]
+        self.assertEqual(cells[6:11], ["90.0%", "0.0%", "n/a", "n/a", "n/a"],
+                         "a real 0 % stays 0 %, a missing peak is n/a")
+        self.assertIn("compare sine failed", summary_line)
+        self.assertIn("NOT suitable", summary_line)
+        self.assertIn("n/a (no_motion)", text)
+        self.assertIn("Plane check", text)
+        self.assertIn("not an accelerometer", text)
+        self.assertEqual(session.fmt(None, ".3f"), "n/a")
+        self.assertEqual(session.fmt(float("nan"), ".3f"), "n/a")
+        self.assertEqual(session.fmt(0.0, ".3f"), "0.000")
+
+
+class SessionRun(unittest.TestCase):
+    """session.py end to end on the synthetic video: every step, one failing trial does not stop the rest."""
+
+    def test_session_end_to_end(self):
+        old = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                quiet(syn.main)
+                Path("broken.mp4").write_bytes(b"not a video")
+                manifest = {"session": "t", "defaults": {"ref_mm": syn.REF_MM, "zero_at": 0}, "trials": [
+                    {"id": "syn", "video": "synthetic.mp4", "test": "sine", "crank_hz": 0.8, "crank_mm": 20,
+                     "rigid": True, "references": [{"kind": "position", "file": "synthetic_truth.csv",
+                                                    "column": "BASE", "m3_time": "source_t_ms"}]},
+                    {"id": "missing", "video": "nope.mp4"},
+                    {"id": "broken", "video": "broken.mp4", "check": False},
+                    {"id": "badref", "video": "synthetic.mp4", "check": False,
+                     "references": [{"kind": "accel", "file": "nope.csv"}]}]}
+                Path("session.json").write_text(json.dumps(manifest), encoding="utf-8")
+                self.assertEqual(quiet(session.main, ["session.json", "--dry-run", "--stamp", ""]), 1,
+                                 "dry run names the missing files")
+                self.assertFalse(Path("trials").exists(), "dry run writes nothing")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    code = session.main(["session.json", "--out", "res"])
+                self.assertEqual(code, 1, out.getvalue())
+                res = Path("res")
+                report = (res / "session_report.md").read_text(encoding="utf-8")
+                data = json.loads((res / "session_results.json").read_text(encoding="utf-8"))
+                rows = {r["id"]: r for r in data["trials"]}
+                self.assertEqual(list(rows), ["syn", "missing", "broken", "badref"], "every trial is reported")
+
+                syn_row = rows["syn"]
+                self.assertTrue(syn_row["ok"], syn_row["steps"])
+                self.assertEqual([s["name"] for s in syn_row["steps"]],
+                                 ["check", "track", "plot", "compare sine",
+                                  "compare position (synthetic_truth.csv)", "compare rigid"])
+                self.assertIsNotNone(syn_row["check"]["suitable"])
+                self.assertTrue((res / "logs" / "syn_check.json").is_file())
+                self.assertTrue((res / "syn" / "plot.png").is_file())
+                comps = {c["mode"]: c["result"] for c in syn_row["comparisons"]}
+                self.assertAlmostEqual(comps["sine"]["hz"], 0.8, delta=0.01)
+                self.assertAlmostEqual(comps["position"]["gain"], 1.0, delta=0.02)
+                self.assertIsNotNone(comps["rigid"]["rotation"])
+                plots = {c["mode"]: c["plot"] for c in syn_row["comparisons"]}
+                self.assertEqual(plots["position"], "syn/reference_1/compare_position.png")
+                self.assertIn("(syn/reference_1/compare_position.png)", report)
+                base = syn_row["targets"]["BASE"]
+                self.assertGreater(base["accel_valid"], 0.8)
+                self.assertAlmostEqual(base["main_hz"], 0.8, delta=0.05)
+                summary = json.loads((res / "syn" / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(base["peak_abs_m_s2"], summary["targets"]["BASE"]["accel"]["peak_abs_m_s2"])
+                self.assertTrue(any("Scale check" in w for w in syn_row["warnings"]),
+                                "setup warnings reach the report (synthetic markers are 40 mm, config 38.5)")
+
+                self.assertIn("file not found", rows["missing"]["steps"][0]["error"])
+                self.assertEqual(rows["missing"]["steps"][1]["error"], "not run")
+                broken = {s["name"]: s for s in rows["broken"]["steps"]}
+                self.assertIn("Cannot open video", broken["track"]["error"])
+                self.assertTrue(broken["plot"]["error"].startswith("not run"))
+                self.assertFalse((res / "broken").exists())
+                badref = {s["name"]: s for s in rows["badref"]["steps"]}
+                self.assertTrue(badref["track"]["ok"] and badref["plot"]["ok"])
+                self.assertFalse(badref["compare accel (nope.csv)"]["ok"])
+
+                for tid in rows:
+                    self.assertIn(f"## {tid}", report)
+                    self.assertTrue((res / "logs" / f"{tid}.log").is_file())
+                self.assertIn("track failed", report)
+                self.assertIn("ratio", report)
+                self.assertIn(str(res / "session_report.md"), out.getvalue())
+
+                code = quiet(session.main, ["session.json", "--out", "res", "--only", "syn"])
+                self.assertEqual(code, 1, "an existing trial folder is never overwritten")
+                code = quiet(session.main, ["session.json", "--out", "res2", "--only", "badref,broken",
+                                            "--no-check"])
+                self.assertEqual(code, 1)
+                again = json.loads((Path("res2") / "session_results.json").read_text(encoding="utf-8"))
+                self.assertEqual([r["id"] for r in again["trials"]], ["broken", "badref"])
+                self.assertEqual(quiet(session.main, ["session.json", "--only", "nobody"]), 1)
+            finally:
+                os.chdir(old)
 
 
 def still_images(n):
