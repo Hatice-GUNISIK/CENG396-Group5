@@ -2956,13 +2956,110 @@ class CompareCommand(unittest.TestCase):
         self.assertGreater(r["diff_vs_distance"]["correlation"], 0.9)
 
 
+DOC_SOURCE = HERE.parent / "docs" / "Computer Vision & Tracking" / "source"
+
+
+def load_doc_builder():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("doc_build", DOC_SOURCE / "build.py")
+    module = importlib.util.module_from_spec(spec)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True   # no __pycache__ in docs/
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+class Documents(unittest.TestCase):
+    """The HTML sources of the Module 3 documents and the script that prints them to PDF."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.builder = load_doc_builder()
+        cls.texts = {name: (DOC_SOURCE / f"{name}.html").read_text(encoding="utf-8")
+                     for name in cls.builder.DOCUMENTS}
+
+    def test_documents_listed(self):
+        self.assertIn("Strata_Module3_Documentation_Rev3", self.builder.DOCUMENTS)
+        self.assertIn("Module3_Final_Report", self.builder.DOCUMENTS)
+
+    def test_local_files_exist(self):
+        import re
+        for name, text in self.texts.items():
+            refs = re.findall(r'(?:src|href)="([^"#]+)"', text)
+            self.assertTrue(refs, name)
+            for ref in refs:
+                if ":" in ref:          # http:, file: and the like
+                    continue
+                self.assertTrue((DOC_SOURCE / ref).is_file(), f"{name}: {ref} not found")
+
+    def test_design_document_covers_every_function(self):
+        text = self.texts["Strata_Module3_Documentation_Rev3"]
+        for n in range(1, 23):
+            self.assertIn(f"F{n:02d}", text)
+
+    def test_progress_tables_add_up(self):
+        """Every row's percentage is its done stages over its applicable stages; the total row likewise."""
+        import re
+        found = 0
+        for name, text in self.texts.items():
+            for table in re.findall(r'<table[^>]*class="progress"[^>]*>(.*?)</table>', text, re.S):
+                found += 1
+                done = total = 0
+                rows = re.findall(r"<tr([^>]*)>(.*?)</tr>", table, re.S)
+                body = [(attrs, row) for attrs, row in rows if 'data-pct="' in row]
+                self.assertGreater(len(body), 3, name)
+                for attrs, row in body:
+                    pct = int(re.search(r'data-pct="(\d+)"', row).group(1))
+                    self.assertIn(f">{pct} %<", row.replace("&nbsp;", " "), f"{name}: shown value differs")
+                    if "total" in attrs:
+                        m = re.search(r'data-done="(\d+)" data-stages="(\d+)"', row)
+                        self.assertEqual((int(m.group(1)), int(m.group(2))), (done, total), name)
+                        self.assertEqual(pct, round(100 * done / total), name)
+                        continue
+                    y, n = row.count('class="st y"'), row.count('class="st n"')
+                    self.assertEqual(y + n + row.count('class="st na"'), 5, f"{name}: {row[:60]}")
+                    self.assertEqual(pct, round(100 * y / (y + n)), f"{name}: {row[:60]}")
+                    done, total = done + y, total + y + n
+                self.assertTrue(any("total" in a for a, _ in body), name)
+        self.assertGreaterEqual(found, 2)
+
+    def test_finds_a_browser_on_each_system(self):
+        b = self.builder
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            chrome = root / "Google" / "Chrome" / "Application" / "chrome.exe"
+            chrome.parent.mkdir(parents=True)
+            chrome.write_bytes(b"")
+            self.assertEqual(b.find_browser("win32", {"PROGRAMFILES": d}), chrome)
+            edge = root / "x86" / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+            edge.parent.mkdir(parents=True)
+            edge.write_bytes(b"")
+            self.assertEqual(b.find_browser("win32", {"PROGRAMFILES(X86)": str(root / "x86")}), edge)
+            mine = root / "my chrome"
+            mine.write_bytes(b"")
+            self.assertEqual(b.find_browser("win32", {"PROGRAMFILES": d, "CHROME": str(mine)}), mine)
+            self.assertIsNone(b.find_browser("win32", {"PROGRAMFILES": str(root / "none")}))
+        mac = [p.as_posix() for p in b.browser_candidates("darwin", {})]
+        self.assertIn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", mac)
+
+    def test_build_command(self):
+        cmd = self.builder.print_command(Path("chrome"), Path("in dir/a.html").resolve(), Path("out/a.pdf"))
+        self.assertEqual(cmd[0], "chrome")
+        self.assertIn("--headless", cmd)
+        self.assertIn("--no-pdf-header-footer", cmd)
+        self.assertTrue(cmd[-1].startswith("file:"))
+        self.assertNotIn(" ", cmd[-1])
+
+
 class Portability(unittest.TestCase):
     """The code must run unchanged on macOS (the presentation laptop) and Windows."""
 
     def test_no_platform_specific_calls(self):
         banned = ["os.startfile", "os.system", "shell=True", "subprocess.call(\"", "\"open\"", "'open'",
                   "\"start\"", "/bin/", ".venv/bin", ".venv\\\\Scripts", "/tmp/"]
-        for f in sorted(HERE.glob("*.py")):
+        for f in sorted(HERE.glob("*.py")) + [DOC_SOURCE / "build.py"]:
             if f.name == Path(__file__).name:
                 continue
             src = f.read_text(encoding="utf-8")
@@ -2971,7 +3068,7 @@ class Portability(unittest.TestCase):
 
     def test_text_files_opened_with_encoding(self):
         import re
-        for f in sorted(HERE.glob("*.py")):
+        for f in sorted(HERE.glob("*.py")) + [DOC_SOURCE / "build.py"]:
             for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
                 if re.search(r"(\bopen\(|\.read_text\(|\.write_text\()", line) and "encoding=" not in line:
                     self.fail(f"{f.name}:{i} opens a text file without encoding=")
