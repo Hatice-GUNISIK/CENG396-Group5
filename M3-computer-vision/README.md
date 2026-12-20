@@ -75,6 +75,82 @@ The commands below are written as `python ...`. Either activate the environment 
 (`source .venv/bin/activate` on macOS, `.venv\Scripts\activate` on Windows) or type the full path
 (`.venv/bin/python` or `.venv\Scripts\python`).
 
+## User manual
+
+The path from a fresh computer to a live measurement sent to Module 4, step by step. Each step names the
+section below with the details. Commands are written for macOS; on Windows use `.venv\Scripts\python`
+instead of `.venv/bin/python`.
+
+**1. Install** (once). Python 3.12, then the commands under "Setup" above. The tests must end with `OK`;
+they need no camera and no network.
+
+**2. Markers and rig** (once per setup). `python make_markers.py`, print `markers.pdf` at 100 %, measure
+a black square with calipers and put its width in `config.json` as `marker_size_mm`. Mount the markers
+as in "Rig setup checklist": references 0 and 1 on a fixed upright board, 10 on the lower base, 21–23 on
+floors 1–3, all faces in one plane, +X from reference 0 to reference 1. Measure the centre-to-centre
+distance between markers 0 and 1: this is **D** (`--ref-mm D`).
+
+**3. Connect the camera.** On the Mac, an iPhone appears as a camera through Continuity Camera (same
+Apple ID, close to the Mac, locked, landscape, on a fixed holder). If the Mac offers video effects for
+it (Control Center > Video Effects), turn them all off: Center Stage crops and moves the picture,
+which changes the scale. Then find its index:
+
+    .venv/bin/python track.py --list-cameras
+
+The first time, macOS asks for camera access for Terminal (or VS Code); allow it and restart that app.
+
+**4. Check the capture** (before every session, with the model moving as in the trial):
+
+    .venv/bin/python check_video.py --camera N --width 1920 --height 1080 --fps 60 --seconds 20
+
+It must say **suitable**. Otherwise fix the cause it names (`blur`: more light, shorter exposure;
+`hidden`: framing, nothing in front; frames dropped by this computer: `--width 1280 --height 720`)
+and check again. Details: "Check a recording or a camera before measuring" and "Capture guide".
+
+**5. Lens calibration** (optional, once per camera setting). "Lens calibration": print `board.pdf`,
+`calibrate.py --camera N` with the same size as the trials, then add `--calibration calibration.json`
+to every `track.py` command. Without it the program measures as before, with no lens correction.
+
+**6. Measure and zero.**
+
+    .venv/bin/python track.py --camera N --width 1920 --height 1080 --fps 60 --ref-mm D
+
+A window opens. Keep everything still with all six markers in view and press **Z**: the zero needs 30
+complete still frames and prints `Zero taken. Scale ... mm/pixel.` and any setup warnings (they should be
+none). Then run the motion; press **Q** (or Ctrl+C) to stop. Without a window: `--zero-at 2 --no-window`
+takes the zero 2 s after the start. Results go to `trials/<trial_id>/` (see "Output"); the raw
+recording `raw.avi` + `raw_timestamps.csv` lets you measure the trial again later.
+
+**7. Send to Module 4.** On the same computer, start Module 4 first, then Module 3 with `--publish`:
+
+    cd ../M4-digital-twin && ../M3-computer-vision/.venv/bin/python -m app --live      # dashboard http://127.0.0.1:8765
+    .venv/bin/python track.py --camera N --ref-mm D --publish 127.0.0.1:5003 --wait-for-client
+
+To rehearse without a camera: `.venv/bin/python run_live_demo.py` (one command, a recorded video played
+as if live; see "Module 3 and Module 4 together"). The dashboard shows Module 3's positions; it does not
+show Module 3's acceleration and marks the stream unsynchronized (Module 4's current design).
+
+**8. After the trials.** `python plot.py trials/<trial_id>` for the plots; `compare.py` against the crank or
+an accelerometer ("Compare with a reference"); `session.py` for a whole day ("Process a whole session").
+
+**Troubleshooting**
+
+| What you see | Why, and what to do |
+|---|---|
+| `Cannot get frames from camera N ...` | Camera access not allowed (the message says where), wrong index (`--list-cameras`), or another app is using the camera. On Windows try `--backend msmf`. |
+| `WARNING: Camera gives ...` | The camera did not accept the size or frame rate asked for; the trial uses what it gave (`metadata.json` > `source.actual`). Ask for one it offers, e.g. 1280x720 or 30 fps. |
+| `Zero failed: only n complete frames ...` | Not all six markers were usable for 30 frames: something covers a marker, a marker is out of the picture, or the image is blurred or dark. |
+| `Zero failed: NAME was not still ...` | Something moved while the zero was taken. Wait until everything is still and press Z again. |
+| `No scale: ...` | Give `--ref-mm D` (or `--ruler-mm` / `--mm-per-px`). |
+| Every value `null`, reason `reference_lost` | A reference marker is hidden or blurred. |
+| Reason `reference_moved` | The reference board turned or moved after the zero. Fix it and take a new zero (new trial). |
+| Many `size_changed` | A marker is partly covered, blurred, or the camera is not square to the marker plane ("Rig setup checklist"). |
+| Acceleration often `null` (`gap_in_window`) | Blurred frames during motion: more light, shorter exposure, 60 fps; run `check_video.py`. |
+| `WARNING: the measurement is slower than the camera` | Frames are being dropped: use 1280x720 or 30 fps, close other programs; `summary.json` > `source.frames_dropped`. |
+| `Cannot publish on 127.0.0.1:5003 ...` | Another program (often an earlier run still open) uses the port: close it, or use another port in both `--publish` and Module 4's `--m3`. |
+| Module 4 shows nothing from Module 3 | Start Module 4 first, then Module 3 with `--publish ... --wait-for-client`; both on the same computer and port. |
+| `calibration ... was made at ...` | The calibration was made at another image size: calibrate again at the trial's size, or measure without `--calibration`. |
+
 ## Try it without hardware
 
     python synthetic.py
