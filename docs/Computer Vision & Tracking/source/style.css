@@ -48,9 +48,6 @@ ul, ol { margin: 3pt 0 6pt; padding-left: 18pt; } li { margin: 2pt 0; text-align
 .bar i.done { background: #b3b3b3; }
 svg text { font-family: Charter, Georgia, serif; }
 /* Revision 3: placeholders for results still to come, and the progress table. */
-.todo { border: .6pt dashed #8a7000; background: #fff7d6; color: #4d3f00; font-style: italic; padding: 0 2.5pt; }
-p.todo, div.todo { display: block; padding: 4pt 7pt; margin: 4pt 0 8pt; font-size: 9.4pt; text-align: left; }
-td.todo { padding: 2.6pt 5pt; }
 table.progress td.st { text-align: center; width: 10mm; font-size: 10pt; padding-left: 2pt; padding-right: 2pt; }
 table.progress th.st { text-align: center; font-size: 8.4pt; font-weight: normal; }
 table.progress td.st.n { color: #8c8c8c; }
@@ -59,3 +56,4 @@ table.progress td.pct { white-space: nowrap; width: 27mm; }
 table.progress td.pct .bar { width: 16mm; display: inline-block; vertical-align: middle; margin-right: 4pt; }
 table.progress tr.total td { border-top: .6pt solid var(--ink); font-weight: bold; }
 .yes { font-weight: bold; } .no { font-style: italic; }
+td.tools code { white-space: nowrap; }

@@ -18,7 +18,7 @@ OUT = HERE.parent
 
 # The documents this folder currently builds. The revision 2 sources are kept as they were sent; build
 # them only on purpose (python build.py Strata_Module3_Documentation), the result depends on the fonts.
-DOCUMENTS = ["Strata_Module3_Documentation_Rev3", "Module3_Final_Report"]
+DOCUMENTS = ["Strata_Module3_Documentation_Rev3", "Module3_Progress_Report_Rev3"]
 
 
 def browser_candidates(platform=sys.platform, env=os.environ):
