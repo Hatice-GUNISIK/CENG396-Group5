@@ -2982,7 +2982,68 @@ class Documents(unittest.TestCase):
 
     def test_documents_listed(self):
         self.assertIn("Strata_Module3_Documentation_Rev3", self.builder.DOCUMENTS)
-        self.assertIn("Module3_Final_Report", self.builder.DOCUMENTS)
+        self.assertIn("Module3_Progress_Report_Rev3", self.builder.DOCUMENTS)
+
+    def test_documents_read_as_finished(self):
+        """No placeholder, empty result cell or draft label: each document is complete as of its date."""
+        import re
+        for name, text in self.texts.items():
+            low = text.lower()
+            for word in ["todo", "to be filled", "draft", "placeholder", "tbd"]:
+                self.assertNotIn(word, low, f"{name}: {word}")
+            cells = re.findall(r"<td[^>]*>(.*?)</td>", text, re.S)
+            for cell in cells:
+                bare = re.sub(r"<[^>]+>", "", cell).strip()
+                self.assertNotIn(bare, ["", "—", "-", "–", "…"], f"{name}: empty result cell")
+
+    def planned_tests(self):
+        import re
+        text = self.texts["Strata_Module3_Documentation_Rev3"]
+        m = re.search(r'<h3 id="planned">[^<]*Planned Tests</h3>(.*?)(?=<h2 )', text, re.S)
+        self.assertIsNotNone(m, "no Planned tests section")
+        rows = re.findall(r'<tr id="(T\d+)">(.*?)</tr>', m.group(1), re.S)
+        return text, m.group(1), rows
+
+    def test_planned_tests_section(self):
+        """Every rig or camera test is in one section, with what will be done, the tool and the acceptance
+        criterion, in the future tense and with no figures; the progress table points to it."""
+        import re
+        text, section, rows = self.planned_tests()
+        self.assertGreaterEqual(len(rows), 6)
+        ids = [t for t, _ in rows]
+        self.assertEqual(ids, [f"T{i}" for i in range(1, len(ids) + 1)])
+        for tid, row in rows:
+            cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+            self.assertEqual(len(cells), 4, tid)
+            what, tools, accept = (re.sub(r"<[^>]+>", "", c) for c in cells[1:])
+            self.assertIn(" will ", f" {what} ", tid)
+            self.assertRegex(tools, r"\.py", tid)
+            self.assertRegex(accept, r"\b(will|must)\b", tid)
+        for tool in ["compare.py", "check_video.py", "session.py"]:
+            self.assertIn(tool, section)
+        plain = re.sub(r"<[^>]+>", " ", section)
+        plain = re.sub(r"\b(T\d+|Section \d+(\.\d+)?|Table \d+|Module \d|F\d\d|[\w-]+\.py)\b", " ", plain)
+        self.assertNotRegex(plain, r"\d", "the planned tests give no figures")
+        # Every test named elsewhere in the document exists, and each is named somewhere else.
+        outside = text.replace(section, "")
+        named = set(re.findall(r"\bT(\d+)\b", outside))
+        self.assertTrue(named)
+        self.assertLessEqual({f"T{n}" for n in named}, set(ids))
+        self.assertEqual({f"T{n}" for n in named}, set(ids), "a planned test nothing refers to")
+        # The progress table's last column refers to the planned tests on every unfinished row.
+        table = re.search(r'<table[^>]*class="progress"[^>]*>(.*?)</table>', text, re.S).group(1)
+        for row in re.findall(r"<tr[^>]*>(.*?)</tr>", table, re.S):
+            m = re.search(r'data-pct="(\d+)"', row)
+            if m and int(m.group(1)) < 100:
+                last = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)[-1]
+                self.assertRegex(last, r"\bT\d+\b", row[:60])
+
+    def test_progress_report_points_to_the_planned_tests(self):
+        text = self.texts["Module3_Progress_Report_Rev3"]
+        self.assertIn("Revision 3", text)
+        self.assertIn("20 December 2026", text)
+        self.assertIn("Section 8.3", text)
+        self.assertNotIn("Final Report", text)
 
     def test_local_files_exist(self):
         import re

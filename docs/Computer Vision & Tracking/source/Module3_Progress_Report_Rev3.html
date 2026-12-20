@@ -1,35 +1,35 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>Strata – Module 3 Final Report (draft)</title>
+<title>Strata – Module 3 Progress Report (Revision 3)</title>
 <link rel="stylesheet" href="style.css">
-<style>@page { @top-right { content: "Module 3 Final Report (draft) · CENG 396"; } }</style>
+<style>@page { @top-right { content: "Module 3 Progress Report · Revision 3 · CENG 396"; } }</style>
 </head><body>
 
 <div class="title">
   <div class="brand">STRATA</div>
   <div class="motto">WE BUILD SAFETY, NOT ASSUMPTIONS.</div>
   <hr>
-  <h1>Module 3 Final Report</h1>
+  <h1>Module 3 Progress Report</h1>
   <h2>Computer Vision &amp; Motion Tracking</h2>
   <div class="small">Active Base Stabilization and Real-Time Structural Digital Twin</div>
-  <div class="small">CENG 396 · Group 5 · <b>Draft: 20 December 2026</b> · Final version: <span class="todo">date</span></div>
+  <div class="small">CENG 396 · Group 5 · <b>Revision 3: 20 December 2026</b></div>
   <div class="small"><b>Instructor:</b> Erkan Zergeroğlu</div>
 </div>
 
-<div class="note new"><b>Status of this draft.</b> Sections 1–4 report what has been built and measured so far, from recorded phone videos and automated tests. Section 5 is reserved for the tests on the real rig with the presentation camera; it holds placeholders, marked <span class="todo">to be filled</span>, and no numbers. The design is specified in the Module 3 Software Documentation, revision 3, which this report refers to by section.</div>
+<div class="note new"><b>Revision 3.</b> This report covers what has been built and measured up to 20 December 2026, from automated tests and recorded phone videos: the requirements and the evidence for each, progress, the results on the recorded videos and the rigid-card check. The tests on the rig with the presentation camera are planned (Section 5). The design is specified in the Module 3 Software Documentation, revision 3, which this report refers to by section. This revision supersedes the progress report of revision 2 (7 December), which is kept unchanged.</div>
 
-<div class="note"><b>Summary.</b> Module 3 measures the horizontal motion of the lower base and the three floors with a fixed camera and six printed markers, and <b>calculates their horizontal acceleration (m/s²)</b> from the tracked positions. It reads a recorded video or a live camera, keeps a raw recording of every live frame, writes a local log and sends every record live to Module 4 over TCP. Every value it cannot measure is written as null with a reason, never as 0. The program and its 146 automated tests run on macOS and Windows. On recorded test videos the still noise is 0.004–0.007 m/s² RMS, and four targets on one rigid card agree to 0.0043 m/s² RMS once the card's turning is accounted for, a lower bound on the error. <span class="todo">To be filled after the rig tests: one or two sentences on the crank and accelerometer comparison and the live run with Module 4.</span></div>
+<div class="note"><b>Summary.</b> Module 3 measures the horizontal motion of the lower base and the three floors with a fixed camera and six printed markers, and <b>calculates their horizontal acceleration (m/s²)</b> from the tracked positions. It reads a recorded video or a live camera, keeps a raw recording of every live frame, writes a local log and sends every record live to Module 4 over TCP. Every value it cannot measure is written as null with a reason, never as 0. The program and its 149 automated tests run on macOS and Windows. On recorded test videos the still noise is 0.004–0.007 m/s² RMS, and four targets on one rigid card agree to 0.0043 m/s² RMS once the card's turning is accounted for, a lower bound on the error. A recorded video played as if live reached Module 4's live mode in full. The comparison with the crank and with accelerometers, and the live run with the presentation camera, are planned.</div>
 
 <h2 class="sec">1&nbsp;&nbsp; Requirements and Evidence</h2>
 <p>The three Module 3 requirements as presented to the class, and what shows that each is met.</p>
-<table><thead><tr><th style="width:44mm">Requirement</th><th>Evidence so far</th><th style="width:38mm">From the rig tests</th></tr></thead><tbody>
-<tr><td><b>R1</b> Signed X acceleration (m/s²) of the lower base and each floor, from X displacement (mm).</td><td><code>ax_m_s2</code> for BASE and FLOOR_1–3 in every record, calculated from <code>x_mm</code> (documentation, Section 6). Automated tests against known accelerations; five recorded videos; rigid-card check (Section 4).</td><td class="todo">Crank and accelerometer comparison (Section 5.3–5.4).</td></tr>
-<tr><td><b>R2</b> A timestamp, confidence score and validity flag with every measurement.</td><td>Every record has <code>t_ms</code>, <code>source_t_ms</code>, <code>timing_basis</code> (live records also <code>capture_unix_ms</code>) and per target <code>confidence</code>, <code>valid</code>, <code>reason</code>, <code>accel_valid</code>, <code>accel_reason</code>. Module 4's own adapters accept the records with no rejections.</td><td class="todo">Live run with the presentation camera (Section 5.1, 5.6).</td></tr>
-<tr><td><b>R3</b> Do not invent data: a hidden marker returns null; after 3 frames, report <code>marker_lost</code>.</td><td>Recorded tests with a covered reference and covered floors: every affected value null, one <code>marker_lost</code> at the third frame and one <code>marker_recovered</code> on return (Section 3). Automated tests for the same rules on file, live and mock records.</td><td class="todo">Occlusion during a live trial on the building (Section 5.5).</td></tr>
+<table><thead><tr><th style="width:44mm">Requirement</th><th>Evidence so far</th><th style="width:38mm">Planned tests (Documentation, Section 8.3)</th></tr></thead><tbody>
+<tr><td><b>R1</b> Signed X acceleration (m/s²) of the lower base and each floor, from X displacement (mm).</td><td><code>ax_m_s2</code> for BASE and FLOOR_1–3 in every record, calculated from <code>x_mm</code> (documentation, Section 6). Automated tests against known accelerations; five recorded videos; rigid-card check (Section 4).</td><td>T5 crank at known frequency and amplitude; T6 accelerometer comparison.</td></tr>
+<tr><td><b>R2</b> A timestamp, confidence score and validity flag with every measurement.</td><td>Every record has <code>t_ms</code>, <code>source_t_ms</code>, <code>timing_basis</code> (live records also <code>capture_unix_ms</code>) and per target <code>confidence</code>, <code>valid</code>, <code>reason</code>, <code>accel_valid</code>, <code>accel_reason</code>. Module 4's own adapters accept the records with no rejections.</td><td>T3 live camera; T8 live run with Module 4.</td></tr>
+<tr><td><b>R3</b> Do not invent data: a hidden marker returns null; after 3 frames, report <code>marker_lost</code>.</td><td>Recorded tests with a covered reference and covered floors: every affected value null, one <code>marker_lost</code> at the third frame and one <code>marker_recovered</code> on return (Section 3). Automated tests for the same rules on file, live and mock records.</td><td>T7 occlusion during a live trial on the building.</td></tr>
 </tbody></table>
 
 <h2 class="sec">2&nbsp;&nbsp; Progress</h2>
-<p>Each work area passes through five stages: designed, built, automated tests on macOS and Windows, run on real footage, and checked on the final setup (presentation camera and rig, against a reference where one applies). A row's percentage is its completed stages over the stages that apply. The documentation (revision 3, Section 9) gives the same table with the work left in each area, and corrects what revision 2 said was implemented.</p>
+<p>Each work area passes through five stages: designed, built, automated tests on macOS and Windows, run on real footage, and checked on the final setup (presentation camera and rig, against a reference where one applies). A row's percentage is its completed stages over the stages that apply. The documentation (revision 3, Section 9) gives the same table with the planned test that completes each area, and the implementation status at revision 2.</p>
 <table class="progress"><thead><tr><th style="width:62mm">Work area (functions)</th><th class="st">Designed</th><th class="st">Built</th><th class="st">Automated tests</th><th class="st">Real footage</th><th class="st">Final setup</th><th>Progress</th></tr></thead><tbody>
 <tr><td>Configuration, scale, zero (F01, F04, F10)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
 <tr><td>Lens calibration (F02, F03, F07)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="st n">○</td><td class="pct" data-pct="60"><div class="bar"><i style="width:60%"></i></div>60 %</td></tr>
@@ -46,7 +46,6 @@
 <tr class="total"><td>All areas</td><td colspan="5" data-done="46" data-stages="58">46 of 58 stages</td><td class="pct" data-pct="79"><div class="bar"><i style="width:79%"></i></div>79 %</td></tr>
 </tbody></table>
 <p class="caption">Table 1: Progress on 20 December 2026. ● done, ○ not done. “Real footage” for the live path means recorded videos played as if live; no real camera has been used yet.</p>
-<p class="todo">To be filled after the rig tests: the table again, with the final-setup stage of each area.</p>
 
 <h2 class="sec">3&nbsp;&nbsp; Results on Recorded Test Videos</h2>
 <p>Five phone videos of a test card moved by hand (tripod, 30 fps, reference distance 299 mm, 0.43 mm per pixel), processed with the current settings (window ±0.11 s, 7 frames) on macOS. These are demonstrations of behaviour, not accuracy measurements.</p>
@@ -59,6 +58,7 @@
 </tbody></table>
 <p class="caption">Table 2: Recorded tests. Values from each trial's <code>summary.json</code> in <code>M3-computer-vision/results/</code>.</p>
 <p>The capture check agrees with these results: it rates the still video suitable and the other four not suitable, naming blur (fast motion), the pushing hand (known motion) and the covered markers as the causes. The main motion frequency of the hand motions is 0.07–0.28 Hz, where the window keeps the full amplitude.</p>
+<p><b>Live delivery without a camera.</b> The known-motion video played as if live reached Module 4's live mode in full on the development PC: 1153 of 1153 records, 0 rejected. The delay from a frame's arrival to its record was 153 ms median and 158 ms at the 95th percentile, most of it the acceleration window (133 ms at 30 fps).</p>
 <figure><img src="img/known_accel_rev3.png" style="width:82%">
 <figcaption>Figure 1: Known-motion test, calculated acceleration of the four targets. Red ticks mark frames written as null, not 0.</figcaption></figure>
 
@@ -74,52 +74,10 @@
 <p class="caption">Table 3: Rigid-card comparison of the known-motion video (<code>compare.py rigid</code>).</p>
 <figure><img src="img/rigid_card.png" style="width:92%">
 <figcaption>Figure 2: The four targets' accelerations (top), the card centre's acceleration, the card's angular acceleration, and what is left after a shift plus a turn (bottom, note the scale of ±0.03 m/s²).</figcaption></figure>
-<div class="note"><b>What this check does not show.</b> The left-over 0.0043 m/s² RMS is a <b>lower bound</b> on the acceleration error, close to the still noise. Errors that all four targets share cancel in it and are invisible here: an error in the <b>scale</b> (the measured reference distance), in the <b>frame times</b> (which affect every target in a frame alike), and in the window's <b>gain</b> at the motion's frequency (Documentation, Table 1). A wrong scale of 2 % would make every acceleration 2 % wrong and still pass this check. Those errors need a motion of known size and frequency (the crank) or an independent accelerometer; Section 5 is reserved for them.</div>
+<div class="note"><b>What this check does not show.</b> The left-over 0.0043 m/s² RMS is a <b>lower bound</b> on the acceleration error, close to the still noise. Errors that all four targets share cancel in it and are invisible here: an error in the <b>scale</b> (the measured reference distance), in the <b>frame times</b> (which affect every target in a frame alike), and in the window's <b>gain</b> at the motion's frequency (Documentation, Table 1). A wrong scale of 2 % would make every acceleration 2 % wrong and still pass this check. Those errors need a motion of known size and frequency (the crank) or an independent accelerometer; the planned tests of Section 5 address them.</div>
 
-<h2 class="sec">5&nbsp;&nbsp; Tests on the Rig with the Presentation Camera</h2>
-<p class="todo">Section to be filled after the rig tests. Setup to describe: camera and how it was connected, frame rate and resolution, exposure and light, reference distance <i>D</i>, marker size, where the markers were and the camera distance.</p>
-
-<h3>5.1&nbsp; Live Camera</h3>
-<table><thead><tr><th>Quantity</th><th>Value</th></tr></thead><tbody>
-<tr><td>Frame size and rate asked for / received</td><td class="todo">to be filled</td></tr>
-<tr><td>Frames captured / measured / dropped by the computer</td><td class="todo">to be filled</td></tr>
-<tr><td>Stamp lateness, median / 95th percentile / most (ms)</td><td class="todo">to be filled</td></tr>
-<tr><td>Processing rate (frames measured per second)</td><td class="todo">to be filled</td></tr>
-<tr><td>Capture check verdict and main cause of lost frames</td><td class="todo">to be filled</td></tr>
-</tbody></table>
-
-<h3>5.2&nbsp; Lens Calibration</h3>
-<table><thead><tr><th>Quantity</th><th>Value</th></tr></thead><tbody>
-<tr><td>Views used; RMS reprojection error (px); worst view (px)</td><td class="todo">to be filled</td></tr>
-<tr><td>Largest position difference with and without correction (mm), same trial</td><td class="todo">to be filled</td></tr>
-</tbody></table>
-
-<h3>5.3&nbsp; Crank: Known Frequency and Amplitude</h3>
-<table><thead><tr><th>Crank set</th><th>Measured f (Hz)</th><th>Measured A (mm)</th><th>Expected peak a = A(2πf)² (m/s²)</th><th>Ratio, after window gain</th><th>Phase error (°)</th><th>Acceleration valid (%)</th></tr></thead><tbody>
-<tr><td>1 Hz, ±<span class="todo">A</span> mm</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td></tr>
-<tr><td>2 Hz, ±<span class="todo">A</span> mm</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td></tr>
-<tr><td>3 Hz, ±<span class="todo">A</span> mm</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td></tr>
-</tbody></table>
-<p class="caption">Table 4: BASE under the crank (<code>compare.py sine</code>). A ratio of 1 and a phase error of 0 mean the calculated acceleration matches the motion. This check includes the scale, frame times and window gain that the rigid-card check cannot see.</p>
-<p class="todo">To be filled: rigid-card residual of the test card on the base under the crank; plots of one crank run.</p>
-
-<h3>5.4&nbsp; Accelerometer Comparison</h3>
-<table><thead><tr><th>Reference</th><th>Time shift (s)</th><th>Gain (camera / reference)</th><th>Correlation</th><th>RMS difference (m/s²)</th></tr></thead><tbody>
-<tr><td>Phone accelerometer (phyphox) on the base</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td></tr>
-<tr><td>Module 2 IMU, BASE</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td><td class="todo">—</td></tr>
-</tbody></table>
-<p class="caption">Table 5: Calculated acceleration against an accelerometer (<code>compare.py accel</code>). Rows without data are reported as not done.</p>
-
-<h3>5.5&nbsp; Building Trials</h3>
-<p class="todo">To be filled: trials on the building (still, hand motion, crank with control off and on): valid share, peak and RMS acceleration per target, setup-check warnings, occlusion behaviour.</p>
-
-<h3>5.6&nbsp; Live Run with Module 4</h3>
-<p>Without a camera, a recorded video played as live reached Module 4's live mode in full on the development PC: 1153 of 1153 records, 0 rejected; the delay from a frame's arrival to its record was 153 ms median and 158 ms at the 95th percentile, most of it the acceleration window (133 ms at 30 fps).</p>
-<table><thead><tr><th>Quantity (presentation Mac, live camera)</th><th>Value</th></tr></thead><tbody>
-<tr><td>Records sent / received by Module 4 / rejected</td><td class="todo">to be filled</td></tr>
-<tr><td>Delay from capture to record, median / 95th percentile (ms)</td><td class="todo">to be filled</td></tr>
-<tr><td>Marker covered during the run: null values and <code>marker_lost</code> seen on the dashboard</td><td class="todo">to be filled</td></tr>
-</tbody></table>
+<h2 class="sec">5&nbsp;&nbsp; Planned Tests on the Rig</h2>
+<p>The tests that need the presentation camera and the rig are planned and described in the Module 3 Software Documentation, revision 3, Section 8.3, each with what will be done, the tool that will run it (<code>check_video.py</code>, <code>compare.py</code>, <code>calibrate.py</code>, <code>track.py</code>, <code>session.py</code>) and its acceptance criterion: installation on the presentation Mac (T1), the rig's dimensions and zero (T2), the live camera (T3), lens calibration (T4), the crank at known frequency and amplitude (T5), comparison with accelerometers (T6), trials on the building with occlusion (T7), a live run with Module 4 (T8) and the processing of the whole session (T9). T5 and T6 are the checks that can show the errors the rigid-card check cannot: in the scale, the frame times and the window's gain. Their results will be reported after the tests, as measured.</p>
 
 <h2 class="sec">6&nbsp;&nbsp; Limitations</h2>
 <ul>
@@ -128,7 +86,6 @@
 <li>A frame skipped inside the camera without its counter showing it is not detected; camera timestamps that would show it are recorded but not used.</li>
 <li>The Module 4 dashboard shows Module 3's positions, not its acceleration, and treats live Module 3 data as unsynchronized.</li>
 <li>The thresholds of the capture check and of marker sharpness were set from the recorded videos and are not validated.</li>
-<li class="todo">To be filled: what the rig tests showed, and anything that did not work.</li>
 </ul>
 
 <h2 class="sec">7&nbsp;&nbsp; How to Use It</h2>
