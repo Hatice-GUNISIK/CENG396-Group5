@@ -9,15 +9,22 @@
       "max_mm": 0.04281761250657365,
       "invalid_reasons": {},
       "accel": {
-        "valid": 403,
-        "invalid": 12,
-        "min_m_s2": -0.004153780854220793,
-        "max_m_s2": 0.00450148777033723,
-        "peak_abs_m_s2": 0.00450148777033723,
-        "rms_m_s2": 0.0015007148404638485,
+        "valid": 407,
+        "invalid": 8,
+        "min_m_s2": -0.026225498607578203,
+        "max_m_s2": 0.024442559597444225,
+        "peak_abs_m_s2": 0.026225498607578203,
+        "rms_m_s2": 0.007437845004996859,
         "invalid_reasons": {
-          "edge": 12
+          "edge": 8
         }
+      },
+      "dominant_frequency": {
+        "hz": null,
+        "amplitude_mm": null,
+        "segment_s": 13.8,
+        "reason": "no_motion",
+        "accel_gain": null
       }
     },
     "FLOOR_1": {
@@ -27,15 +34,22 @@
       "max_mm": 0.03028592614188976,
       "invalid_reasons": {},
       "accel": {
-        "valid": 403,
-        "invalid": 12,
-        "min_m_s2": -0.0023715612189231937,
-        "max_m_s2": 0.0026953991040481002,
-        "peak_abs_m_s2": 0.0026953991040481002,
-        "rms_m_s2": 0.0009745743865752608,
+        "valid": 407,
+        "invalid": 8,
+        "min_m_s2": -0.01404494873432506,
+        "max_m_s2": 0.010075599018562111,
+        "peak_abs_m_s2": 0.01404494873432506,
+        "rms_m_s2": 0.004071682569254476,
         "invalid_reasons": {
-          "edge": 12
+          "edge": 8
         }
+      },
+      "dominant_frequency": {
+        "hz": null,
+        "amplitude_mm": null,
+        "segment_s": 13.8,
+        "reason": "no_motion",
+        "accel_gain": null
       }
     },
     "FLOOR_2": {
@@ -45,15 +59,22 @@
       "max_mm": 0.033466714860786215,
       "invalid_reasons": {},
       "accel": {
-        "valid": 403,
-        "invalid": 12,
-        "min_m_s2": -0.0029459041913947573,
-        "max_m_s2": 0.002827640425465179,
-        "peak_abs_m_s2": 0.0029459041913947573,
-        "rms_m_s2": 0.0008837151707893399,
+        "valid": 407,
+        "invalid": 8,
+        "min_m_s2": -0.012840420082322635,
+        "max_m_s2": 0.0185525605538621,
+        "peak_abs_m_s2": 0.0185525605538621,
+        "rms_m_s2": 0.004215986333708807,
         "invalid_reasons": {
-          "edge": 12
+          "edge": 8
         }
+      },
+      "dominant_frequency": {
+        "hz": null,
+        "amplitude_mm": null,
+        "segment_s": 13.8,
+        "reason": "no_motion",
+        "accel_gain": null
       }
     },
     "FLOOR_3": {
@@ -63,16 +84,24 @@
       "max_mm": 0.030854653546969472,
       "invalid_reasons": {},
       "accel": {
-        "valid": 403,
-        "invalid": 12,
-        "min_m_s2": -0.0036893537533450585,
-        "max_m_s2": 0.004218166859729881,
-        "peak_abs_m_s2": 0.004218166859729881,
-        "rms_m_s2": 0.0013235204717567041,
+        "valid": 407,
+        "invalid": 8,
+        "min_m_s2": -0.018987579976015922,
+        "max_m_s2": 0.019070566375776827,
+        "peak_abs_m_s2": 0.019070566375776827,
+        "rms_m_s2": 0.006229939331060871,
         "invalid_reasons": {
-          "edge": 12
+          "edge": 8
         }
+      },
+      "dominant_frequency": {
+        "hz": null,
+        "amplitude_mm": null,
+        "segment_s": 13.8,
+        "reason": "no_motion",
+        "accel_gain": null
       }
     }
-  }
+  },
+  "warnings": []
 }

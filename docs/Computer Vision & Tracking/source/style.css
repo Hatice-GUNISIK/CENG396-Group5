@@ -32,8 +32,8 @@ td.fn { width: 36mm; } td.fn b { display: block; } td.num { text-align: right; w
 figure { margin: 8pt 0; break-inside: avoid; text-align: center; }
 figure img { max-width: 100%; }
 figcaption { font-size: 9.2pt; text-align: left; margin-top: 4pt; }
-code, .mono { font: 8.6pt Menlo, "SF Mono", monospace; }
-pre { font: 7.9pt/1.35 Menlo, "SF Mono", monospace; background: var(--panel); border: .6pt solid var(--line); padding: 6pt 7pt; margin: 6pt 0; white-space: pre-wrap; break-inside: avoid; }
+code, .mono { font: 8.6pt Menlo, "SF Mono", Consolas, monospace; }
+pre { font: 7.9pt/1.35 Menlo, "SF Mono", Consolas, monospace; background: var(--panel); border: .6pt solid var(--line); padding: 6pt 7pt; margin: 6pt 0; white-space: pre-wrap; break-inside: avoid; }
 ul, ol { margin: 3pt 0 6pt; padding-left: 18pt; } li { margin: 2pt 0; text-align: justify; }
 .eq { text-align: center; font-style: italic; margin: 6pt 0; font-size: 10.6pt; }
 .eq span { font-style: normal; }
@@ -47,3 +47,13 @@ ul, ol { margin: 3pt 0 6pt; padding-left: 18pt; } li { margin: 2pt 0; text-align
 .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #333; }
 .bar i.done { background: #b3b3b3; }
 svg text { font-family: Charter, Georgia, serif; }
+/* Revision 3: placeholders for results still to come, and the progress table. */
+table.progress td.st { text-align: center; width: 10mm; font-size: 10pt; padding-left: 2pt; padding-right: 2pt; }
+table.progress th.st { text-align: center; font-size: 8.4pt; font-weight: normal; }
+table.progress td.st.n { color: #8c8c8c; }
+table.progress td.st.na { color: #b3b3b3; font-size: 8.4pt; }
+table.progress td.pct { white-space: nowrap; width: 27mm; }
+table.progress td.pct .bar { width: 16mm; display: inline-block; vertical-align: middle; margin-right: 4pt; }
+table.progress tr.total td { border-top: .6pt solid var(--ink); font-weight: bold; }
+.yes { font-weight: bold; } .no { font-style: italic; }
+td.tools code { white-space: nowrap; }

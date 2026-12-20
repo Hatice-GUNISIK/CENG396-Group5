@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Strata – Module 3 Progress Report (Revision 3)</title>
+<link rel="stylesheet" href="style.css">
+<style>@page { @top-right { content: "Module 3 Progress Report · Revision 3 · CENG 396"; } }</style>
+</head><body>
+
+<div class="title">
+  <div class="brand">STRATA</div>
+  <div class="motto">WE BUILD SAFETY, NOT ASSUMPTIONS.</div>
+  <hr>
+  <h1>Module 3 Progress Report</h1>
+  <h2>Computer Vision &amp; Motion Tracking</h2>
+  <div class="small">Active Base Stabilization and Real-Time Structural Digital Twin</div>
+  <div class="small">CENG 396 · Group 5 · <b>Revision 3: 20 December 2026</b></div>
+  <div class="small"><b>Instructor:</b> Erkan Zergeroğlu</div>
+</div>
+
+<div class="note new"><b>Revision 3.</b> This report covers what has been built and measured up to 20 December 2026, from automated tests and recorded phone videos: the requirements and the evidence for each, progress, the results on the recorded videos and the rigid-card check. The tests on the rig with the presentation camera are planned (Section 5). The design is specified in the Module 3 Software Documentation, revision 3, which this report refers to by section. This revision supersedes the progress report of revision 2 (7 December), which is kept unchanged.</div>
+
+<div class="note"><b>Summary.</b> Module 3 measures the horizontal motion of the lower base and the three floors with a fixed camera and six printed markers, and <b>calculates their horizontal acceleration (m/s²)</b> from the tracked positions. It reads a recorded video or a live camera, keeps a raw recording of every live frame, writes a local log and sends every record live to Module 4 over TCP. Every value it cannot measure is written as null with a reason, never as 0. The program and its 149 automated tests run on macOS and Windows. On recorded test videos the still noise is 0.004–0.007 m/s² RMS, and four targets on one rigid card agree to 0.0043 m/s² RMS once the card's turning is accounted for, a lower bound on the error. A recorded video played as if live reached Module 4's live mode in full. The comparison with the crank and with accelerometers, and the live run with the presentation camera, are planned.</div>
+
+<h2 class="sec">1&nbsp;&nbsp; Requirements and Evidence</h2>
+<p>The three Module 3 requirements as presented to the class, and what shows that each is met.</p>
+<table><thead><tr><th style="width:44mm">Requirement</th><th>Evidence so far</th><th style="width:38mm">Planned tests (Documentation, Section 8.3)</th></tr></thead><tbody>
+<tr><td><b>R1</b> Signed X acceleration (m/s²) of the lower base and each floor, from X displacement (mm).</td><td><code>ax_m_s2</code> for BASE and FLOOR_1–3 in every record, calculated from <code>x_mm</code> (documentation, Section 6). Automated tests against known accelerations; five recorded videos; rigid-card check (Section 4).</td><td>T5 crank at known frequency and amplitude; T6 accelerometer comparison.</td></tr>
+<tr><td><b>R2</b> A timestamp, confidence score and validity flag with every measurement.</td><td>Every record has <code>t_ms</code>, <code>source_t_ms</code>, <code>timing_basis</code> (live records also <code>capture_unix_ms</code>) and per target <code>confidence</code>, <code>valid</code>, <code>reason</code>, <code>accel_valid</code>, <code>accel_reason</code>. Module 4's own adapters accept the records with no rejections.</td><td>T3 live camera; T8 live run with Module 4.</td></tr>
+<tr><td><b>R3</b> Do not invent data: a hidden marker returns null; after 3 frames, report <code>marker_lost</code>.</td><td>Recorded tests with a covered reference and covered floors: every affected value null, one <code>marker_lost</code> at the third frame and one <code>marker_recovered</code> on return (Section 3). Automated tests for the same rules on file, live and mock records.</td><td>T7 occlusion during a live trial on the building.</td></tr>
+</tbody></table>
+
+<h2 class="sec">2&nbsp;&nbsp; Progress</h2>
+<p>Each work area passes through five stages: designed, built, automated tests on macOS and Windows, run on real footage, and checked on the final setup (presentation camera and rig, against a reference where one applies). A row's percentage is its completed stages over the stages that apply. The documentation (revision 3, Section 9) gives the same table with the planned test that completes each area, and the implementation status at revision 2.</p>
+<table class="progress"><thead><tr><th style="width:62mm">Work area (functions)</th><th class="st">Designed</th><th class="st">Built</th><th class="st">Automated tests</th><th class="st">Real footage</th><th class="st">Final setup</th><th>Progress</th></tr></thead><tbody>
+<tr><td>Configuration, scale, zero (F01, F04, F10)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td>Lens calibration (F02, F03, F07)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="st n">○</td><td class="pct" data-pct="60"><div class="bar"><i style="width:60%"></i></div>60 %</td></tr>
+<tr><td>Recorded video and frame times (F05, F06)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td>Live camera and raw recording (F05, F06, F18)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td>Detection, quality, positions, loss events (F08, F09, F11–F13)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td><b>Acceleration (F22)</b></td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td>Records, logs, trial files, annotated video (F14, F16–F18, F20, F21)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td>Mock records (F15)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st na">n/a</td><td class="st na">n/a</td><td class="pct" data-pct="100"><div class="bar"><i style="width:100%"></i></div>100 %</td></tr>
+<tr><td>Delivery to Module 4 (F19)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td>Capture check (supporting)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td>Comparison tool (supporting)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr><td>Session processing (supporting)</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st y">●</td><td class="st n">○</td><td class="pct" data-pct="80"><div class="bar"><i style="width:80%"></i></div>80 %</td></tr>
+<tr class="total"><td>All areas</td><td colspan="5" data-done="46" data-stages="58">46 of 58 stages</td><td class="pct" data-pct="79"><div class="bar"><i style="width:79%"></i></div>79 %</td></tr>
+</tbody></table>
+<p class="caption">Table 1: Progress on 20 December 2026. ● done, ○ not done. “Real footage” for the live path means recorded videos played as if live; no real camera has been used yet.</p>
+
+<h2 class="sec">3&nbsp;&nbsp; Results on Recorded Test Videos</h2>
+<p>Five phone videos of a test card moved by hand (tripod, 30 fps, reference distance 299 mm, 0.43 mm per pixel), processed with the current settings (window ±0.11 s, 7 frames) on macOS. These are demonstrations of behaviour, not accuracy measurements.</p>
+<table><thead><tr><th style="width:30mm">Test (frames)</th><th style="width:44mm">What was filmed</th><th style="width:30mm">Peak |a| (m/s²)<br>BASE / F1 / F2 / F3</th><th>Acceleration valid (%)<br>BASE / F1 / F2 / F3 and result</th></tr></thead><tbody>
+<tr><td>Still (415)</td><td>Card untouched</td><td>0.026 / 0.014 / 0.019 / 0.019</td><td>98 / 98 / 98 / 98 (only the edges missing). Noise floor 0.004–0.007 m/s² RMS.</td></tr>
+<tr><td>Known motion (1153)</td><td>Card pushed by hand to ruler marks and stopped</td><td>0.87 / 1.11 / 1.41 / 1.91</td><td>86 / 99 / 98 / 97. A burst of acceleration and braking at every push, flat in between; BASE is lost where the pushing hand distorts it.</td></tr>
+<tr><td>Reference covered (795)</td><td>One reference, then the other, covered</td><td>0.039 / 0.019 / 0.014 / 0.021</td><td>27 / 28 / 28 / 28. Every value null while a reference is hidden (<code>reference_lost</code>), valid again after.</td></tr>
+<tr><td>Floors covered (647)</td><td>Floor markers covered in turn</td><td>0.029 / 0.059 / 0.153 / 0.229</td><td>60 / 79 / 59 / 55. Covered markers null; the small pulse at 2.1 s is the card being nudged.</td></tr>
+<tr><td>Fast motion (637)</td><td>Card shaken back and forth by hand</td><td>1.12 / 0.86 / 1.21 / 1.51</td><td>60 / 62 / 68 / 74. <b>Weak point:</b> blurred frames are rejected, so many fast swings have no value and the peaks can be lower than the real ones.</td></tr>
+</tbody></table>
+<p class="caption">Table 2: Recorded tests. Values from each trial's <code>summary.json</code> in <code>M3-computer-vision/results/</code>.</p>
+<p>The capture check agrees with these results: it rates the still video suitable and the other four not suitable, naming blur (fast motion), the pushing hand (known motion) and the covered markers as the causes. The main motion frequency of the hand motions is 0.07–0.28 Hz, where the window keeps the full amplitude.</p>
+<p><b>Live delivery without a camera.</b> The known-motion video played as if live reached Module 4's live mode in full on the development PC: 1153 of 1153 records, 0 rejected. The delay from a frame's arrival to its record was 153 ms median and 158 ms at the 95th percentile, most of it the acceleration window (133 ms at 30 fps).</p>
+<figure><img src="img/known_accel_rev3.png" style="width:82%">
+<figcaption>Figure 1: Known-motion test, calculated acceleration of the four targets. Red ticks mark frames written as null, not 0.</figcaption></figure>
+
+<h2 class="sec">4&nbsp;&nbsp; Rigid-Card Check</h2>
+<p>In the known-motion video the four targets are on one card, so they must move alike, except that a hand-pushed card turns a little. A card that shifts and turns by a small angle θ moves a target at height <i>Y</i> by <i>x<sub>c</sub></i> + θ<i>Y</i>, so its acceleration is <i>a<sub>c</sub></i> + α<i>Y</i>. Whatever a shift plus a turn cannot explain is error.</p>
+<table style="width:auto;margin:4pt auto"><thead><tr><th>Quantity</th><th>Result</th></tr></thead><tbody>
+<tr><td>Peak acceleration, BASE / FLOOR_1 / FLOOR_2 / FLOOR_3</td><td class="num">0.87 / 1.11 / 1.41 / 1.91 m/s²</td></tr>
+<tr><td>RMS difference of a pair, per 100 mm apart (correlation with distance)</td><td class="num">0.070 m/s² (0.98)</td></tr>
+<tr><td>Card angle while pushed; peak angular acceleration</td><td class="num">−2.0° to +2.0°; 6.7 rad/s²</td></tr>
+<tr><td>Share of the differences explained by shift + turn</td><td class="num">99.5 %</td></tr>
+<tr><td>Left over, all 988 frames with four values / 187 moving frames / peak</td><td class="num">0.0043 / 0.0076 / 0.030 m/s²</td></tr>
+</tbody></table>
+<p class="caption">Table 3: Rigid-card comparison of the known-motion video (<code>compare.py rigid</code>).</p>
+<figure><img src="img/rigid_card.png" style="width:92%">
+<figcaption>Figure 2: The four targets' accelerations (top), the card centre's acceleration, the card's angular acceleration, and what is left after a shift plus a turn (bottom, note the scale of ±0.03 m/s²).</figcaption></figure>
+<div class="note"><b>What this check does not show.</b> The left-over 0.0043 m/s² RMS is a <b>lower bound</b> on the acceleration error, close to the still noise. Errors that all four targets share cancel in it and are invisible here: an error in the <b>scale</b> (the measured reference distance), in the <b>frame times</b> (which affect every target in a frame alike), and in the window's <b>gain</b> at the motion's frequency (Documentation, Table 1). A wrong scale of 2 % would make every acceleration 2 % wrong and still pass this check. Those errors need a motion of known size and frequency (the crank) or an independent accelerometer; the planned tests of Section 5 address them.</div>
+
+<h2 class="sec">5&nbsp;&nbsp; Planned Tests on the Rig</h2>
+<p>The tests that need the presentation camera and the rig are planned and described in the Module 3 Software Documentation, revision 3, Section 8.3, each with what will be done, the tool that will run it (<code>check_video.py</code>, <code>compare.py</code>, <code>calibrate.py</code>, <code>track.py</code>, <code>session.py</code>) and its acceptance criterion: installation on the presentation Mac (T1), the rig's dimensions and zero (T2), the live camera (T3), lens calibration (T4), the crank at known frequency and amplitude (T5), comparison with accelerometers (T6), trials on the building with occlusion (T7), a live run with Module 4 (T8) and the processing of the whole session (T9). T5 and T6 are the checks that can show the errors the rigid-card check cannot: in the scale, the frame times and the window's gain. Their results will be reported after the tests, as measured.</p>
+
+<h2 class="sec">6&nbsp;&nbsp; Limitations</h2>
+<ul>
+<li>The acceleration is calculated from camera positions; it is not an accelerometer reading. Fast motion blurs the markers and leaves gaps, so sharp frames (light, short exposure, 60 fps) matter more than any setting of the program.</li>
+<li>The shorter window keeps at least 89 % of the acceleration up to 5 Hz, at the price of more noise (Documentation, Section 6.2).</li>
+<li>A frame skipped inside the camera without its counter showing it is not detected; camera timestamps that would show it are recorded but not used.</li>
+<li>The Module 4 dashboard shows Module 3's positions, not its acceleration, and treats live Module 3 data as unsynchronized.</li>
+<li>The thresholds of the capture check and of marker sharpness were set from the recorded videos and are not validated.</li>
+</ul>
+
+<h2 class="sec">7&nbsp;&nbsp; How to Use It</h2>
+<p>The user manual is in <code>M3-computer-vision/README.md</code> (“User manual”): installation on macOS and Windows, connecting the camera, checking the capture, zeroing, measuring, sending to Module 4 and troubleshooting. The documentation (revision 3) specifies every function; <code>M3-computer-vision/INTEGRATION_M4.md</code> describes the records for Module 4.</p>
+</body></html>

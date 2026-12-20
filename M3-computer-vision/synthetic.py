@@ -62,7 +62,7 @@ def main():
     if not out.isOpened():
         raise SystemExit("Cannot write synthetic.mp4")
     rng = np.random.default_rng(0)
-    with open("synthetic_truth.csv", "w", newline="") as f:
+    with open("synthetic_truth.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["video_frame", "t_s"] + list(AMP))
         for i in range(int((STILL_S + MOVE_S) * FPS)):

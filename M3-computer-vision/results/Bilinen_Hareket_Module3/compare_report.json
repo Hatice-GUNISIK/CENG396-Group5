@@ -1,0 +1,138 @@
+{
+  "trial_id": "Bilinen_Hareket_Module3",
+  "validated": false,
+  "note": "Demonstration output. Accuracy has not been validated unless a reference says so.",
+  "rigid": {
+    "across_mm": {
+      "BASE": 106.39838767873785,
+      "FLOOR_1": 34.242058449712324,
+      "FLOOR_2": -36.8272615627894,
+      "FLOOR_3": -106.25228670316503
+    },
+    "across_from": "Bilinen_Hareket_Module3.MOV, frames 30-59",
+    "targets": [
+      "BASE",
+      "FLOOR_1",
+      "FLOOR_2",
+      "FLOOR_3"
+    ],
+    "across_from_centre_mm": {
+      "BASE": 107.0081632131139,
+      "FLOOR_1": 34.85183398408839,
+      "FLOOR_2": -36.21748602841334,
+      "FLOOR_3": -105.64251116878896
+    },
+    "pairs": [
+      {
+        "pair": [
+          "BASE",
+          "FLOOR_1"
+        ],
+        "distance_mm": 72.15632922902552,
+        "frames": 996,
+        "rms_diff_m_s2": 0.055949216740738404,
+        "peak_abs_diff_m_s2": 0.4617099412957194,
+        "correlation": 0.8928241069391247
+      },
+      {
+        "pair": [
+          "BASE",
+          "FLOOR_2"
+        ],
+        "distance_mm": 143.22564924152726,
+        "frames": 989,
+        "rms_diff_m_s2": 0.10695425181939762,
+        "peak_abs_diff_m_s2": 0.9224374123248699,
+        "correlation": 0.7213683870460597
+      },
+      {
+        "pair": [
+          "BASE",
+          "FLOOR_3"
+        ],
+        "distance_mm": 212.6506743819029,
+        "frames": 988,
+        "rms_diff_m_s2": 0.15839525900711932,
+        "peak_abs_diff_m_s2": 1.419089730026987,
+        "correlation": 0.5865898098101435
+      },
+      {
+        "pair": [
+          "FLOOR_1",
+          "FLOOR_2"
+        ],
+        "distance_mm": 71.06932001250172,
+        "frames": 1130,
+        "rms_diff_m_s2": 0.0664477643405765,
+        "peak_abs_diff_m_s2": 0.46072747102915046,
+        "correlation": 0.9516734607476616
+      },
+      {
+        "pair": [
+          "FLOOR_1",
+          "FLOOR_3"
+        ],
+        "distance_mm": 140.49434515287734,
+        "frames": 1121,
+        "rms_diff_m_s2": 0.1253976512526457,
+        "peak_abs_diff_m_s2": 0.9573797887312674,
+        "correlation": 0.8670519634688866
+      },
+      {
+        "pair": [
+          "FLOOR_2",
+          "FLOOR_3"
+        ],
+        "distance_mm": 69.42502514037562,
+        "frames": 1121,
+        "rms_diff_m_s2": 0.062117694445155115,
+        "peak_abs_diff_m_s2": 0.49665231770211693,
+        "correlation": 0.9805867242322959
+      }
+    ],
+    "diff_vs_distance": {
+      "rms_diff_per_100_mm_m_s2": 0.06986344165490332,
+      "rms_diff_at_0_mm_m_s2": 0.01331918753458075,
+      "correlation": 0.9809966889323848
+    },
+    "peak_abs_m_s2": {
+      "BASE": 0.8683437054449703,
+      "FLOOR_1": 1.1062233927407696,
+      "FLOOR_2": 1.4108727159760994,
+      "FLOOR_3": 1.9075250336782164
+    },
+    "rotation": {
+      "frames": 988,
+      "angular_accel_peak_rad_s2": 6.65274997505475,
+      "residual_rms_m_s2": {
+        "BASE": 0.0037342976949377373,
+        "FLOOR_1": 0.005194868666326037,
+        "FLOOR_2": 0.0046349639139186705,
+        "FLOOR_3": 0.003566611450357678
+      },
+      "residual_rms_all_m_s2": 0.004334029518125832,
+      "residual_peak_abs_m_s2": 0.029802948712963524,
+      "frames_moving": 187,
+      "residual_rms_moving_m_s2": 0.0076073980698438265,
+      "error_estimate_m_s2": 0.006129243324258881,
+      "share_of_differences_explained": 0.994652167315181,
+      "centre_peak_abs_m_s2": 1.2102178686057161,
+      "turning_peak_abs_m_s2": {
+        "BASE": 0.7118985551466981,
+        "FLOOR_1": 0.2318605376682563,
+        "FLOOR_2": 0.24094587927207262,
+        "FLOOR_3": 0.7028132135428818
+      },
+      "angle_deg_min": -2.0234112255381387,
+      "angle_deg_max": 2.036014571600084,
+      "position_residual_rms_mm": {
+        "BASE": 0.020350946014608132,
+        "FLOOR_1": 0.0267967538168796,
+        "FLOOR_2": 0.014058430623811038,
+        "FLOOR_3": 0.016022976967718306
+      }
+    },
+    "reason": "ok",
+    "meaning": "Targets on one rigid card. Differences between them that a rigid card's motion (shift plus turning) cannot make are measurement error; this is a lower bound, because errors common to all targets cancel here."
+  }
+}

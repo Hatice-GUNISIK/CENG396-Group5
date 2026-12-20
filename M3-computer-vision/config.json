@@ -22,6 +22,6 @@
   "max_edge_change_percent": 2.0,
   "warn_percent": 3.0,
 
-  "accel_half_window_s": 0.2,
+  "accel_half_window_s": 0.11,
   "accel_poly_order": 4
 }

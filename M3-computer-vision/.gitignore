@@ -7,3 +7,7 @@ synthetic_truth.csv
 *.MOV
 *.mov
 !videos/*.MOV
+board.pdf
+synthetic_board/
+calibration.json
+calibration_views/

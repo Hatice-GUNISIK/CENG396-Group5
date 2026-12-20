@@ -1,0 +1,40 @@
+{
+  "_comment": [
+    "Session manifest for a recording day. Copy it to trials/<day>/session.json (trials/ is not committed),",
+    "put the phone videos in trials/<day>/videos/, the phyphox exports in trials/<day>/phone/ and the Module 2",
+    "captures in trials/<day>/m2/, and record live trials with --out trials/<day>/live --trial-id <name>.",
+    "Paths are relative to this file. Fill in ref_mm (the measured distance D between the reference marker",
+    "centres, mm) before running; a trial can override any default. Add or remove trials freely; keys",
+    "starting with _ are comments. Check it first: python session.py trials/<day>/session.json --dry-run",
+    "To compare with and without lens correction, list a trial twice, the second with a different id and",
+    "\"calibration\": \"calibration.json\"."
+  ],
+  "session": "meeting",
+  "defaults": {"ref_mm": null, "zero_at": 2, "check": true},
+  "trials": [
+    {"id": "card_still_live", "live_trial": "live/card_still", "test": "still, test card, live camera",
+     "rigid": true, "_how": "15 s without touching anything"},
+    {"id": "card_pushes_live", "live_trial": "live/card_pushes", "test": "known motion, test card pushed against a ruler, live camera",
+     "rigid": true},
+
+    {"id": "crank_1hz", "video": "videos/crank_1hz.MOV", "test": "crank, test card on the base",
+     "crank_hz": 1, "crank_mm": 9, "rigid": true,
+     "references": [{"kind": "accel", "file": "phone/crank_1hz.csv"}],
+     "_how": "5 s still, 20 s crank, 5 s still; phyphox phone taped to the base"},
+    {"id": "crank_2hz", "video": "videos/crank_2hz.MOV", "test": "crank, test card on the base",
+     "crank_hz": 2, "crank_mm": 9, "rigid": true,
+     "references": [{"kind": "accel", "file": "phone/crank_2hz.csv"}]},
+    {"id": "crank_3hz", "video": "videos/crank_3hz.MOV", "test": "crank, test card on the base",
+     "crank_hz": 3, "crank_mm": 9, "rigid": true,
+     "references": [{"kind": "accel", "file": "phone/crank_3hz.csv"}]},
+
+    {"id": "building_still", "video": "videos/building_still.MOV", "test": "building, still"},
+    {"id": "building_pushed", "video": "videos/building_pushed.MOV", "test": "building, crank off, base pushed by hand"},
+    {"id": "building_crank_off", "video": "videos/building_crank_off.MOV", "test": "building, crank 2 Hz, control OFF",
+     "crank_hz": 2, "crank_mm": 9,
+     "references": [{"kind": "accel", "file": "m2/crank_off.ndjson", "target": "BASE"}]},
+    {"id": "building_crank_on", "video": "videos/building_crank_on.MOV", "test": "building, crank 2 Hz, control ON",
+     "crank_hz": 2, "crank_mm": 9,
+     "references": [{"kind": "accel", "file": "m2/crank_on.ndjson", "target": "BASE"}]}
+  ]
+}

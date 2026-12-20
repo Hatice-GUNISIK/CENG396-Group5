@@ -1,0 +1,102 @@
+name: M3 tests
+
+on:
+  push:
+    paths:
+      - "M3-computer-vision/**"
+      - "docs/Computer Vision & Tracking/source/**"
+      - ".github/workflows/m3-tests.yml"
+  pull_request:
+    paths:
+      - "M3-computer-vision/**"
+      - "docs/Computer Vision & Tracking/source/**"
+      - ".github/workflows/m3-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m3-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash   # bash -e on both runners, so any failing line fails the step
+        working-directory: M3-computer-vision
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: M3-computer-vision/requirements.txt
+      - name: Install
+        run: python -m pip install -r requirements.txt
+      - name: Versions
+        run: python -c "import platform, cv2, numpy; print(platform.platform(), platform.python_version(), cv2.__version__, numpy.__version__)"
+      - name: Unit tests
+        run: python -m unittest -v
+      - name: Synthetic video end to end
+        run: |
+          python synthetic.py
+          python track.py synthetic.mp4 --ref-mm 440 --zero-at 0 --no-window --trial-id ci
+          python plot.py trials/ci
+      - name: Comparison tool on the synthetic run and a recorded one
+        run: |
+          python compare.py sine trials/ci
+          python compare.py position trials/ci synthetic_truth.csv --column BASE --m3-time source_t_ms
+          python compare.py rigid results/Bilinen_Hareket_Module3 --out compare-out
+      - name: Capture check of a recorded video
+        run: python check_video.py videos/Durgun_Module3.MOV --json check.json
+      - name: Session of a recorded video and the synthetic one
+        run: python session.py session_example.json --only still,synthetic --out session-out
+      - name: Lens calibration end to end
+        run: |
+          python make_board.py
+          python synthetic_lens.py
+          python calibrate.py synthetic_board --out calibration.json
+
+  # After every push that passes the tests: processes the recorded videos on macOS, the
+  # presentation platform, and uploads the trial folders that go into M3-computer-vision/results/
+  # (download from the run page, Artifacts). "Run workflow" is offered only once this file is on
+  # the default branch, so the job does not depend on it.
+  results:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: M3-computer-vision
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: M3-computer-vision/requirements.txt
+      - name: Install
+        run: python -m pip install -r requirements.txt
+      - name: Process the recorded videos
+        run: python batch.py --ref-mm 299 --zero-at 1 --out results-macos --stamp= --no-video
+      - name: Session report of the five videos and the synthetic one
+        run: |
+          python synthetic.py
+          python session.py session_example.json --out results-macos/session_example
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m3-results-macos-${{ github.sha }}
+          path: M3-computer-vision/results-macos/
+          if-no-files-found: error
+          retention-days: 30
