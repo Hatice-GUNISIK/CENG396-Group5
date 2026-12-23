@@ -1,0 +1,44 @@
+STRATA M1 — KOD v2 TEST SIRASI
+================================
+Serial Monitor: 115200, satır sonu "Newline" (veya "Both NL & CR").
+Komutları üstteki "Message" kutusuna yazıp Enter'a bas.
+
+ESP #1 — KONTROL (Strata_M1_Kontrol.ino)
+----------------------------------------
+Açılışta: tabla ve taban ORTADA olmalı (kod o anı 0 kabul eder). Değilse ortalayıp "zero".
+Ekrana JSON satırları akar. Okumak zorsa: "out plot" → Tools > Serial Plotter.
+Rahat okumak için: "out off" yaz, istediğinde "durum".
+
+T1  Taban encoder yönü
+    "off" → tabanı elle POZİTİF saydığın yöne it → "durum": x_b artmalı.
+    Azalıyorsa: "bencdir".
+T2  Tabla encoder yönü
+    Tablayı tabana göre AYNI yöne it → x_r artmalı. Azalıyorsa: "mencdir".
+T3  Motor yönü
+    "jog 5" → tabla +5 mm'ye gidip durmalı.
+    Ters yöne kaçar / "takip hatasi" FAULT olursa: "reset", "mdir", tekrar "jog 5".
+    Sonra "jog -5", "jog 0".
+T4  Acil stop
+    "jog 10" iken acil stop'a bas → kırmızı LED yanıp söner, mode ESTOP.
+    Bırak → mode OFF olur, motor KENDİLİĞİNDEN hareket ETMEZ.
+T5  LOCK ("sistem kapalı" demosu)
+    "lock" → tabanı elle salla: tabla tabanla birlikte gider, bina sallanır.
+T6  ON (izolasyon)
+    "on" (yeşil LED) → tabanı elle yavaşça salla: tabla ters yöne gider,
+    "durum"da x_s küçük kalmalı (x_b'nin yanında birkaç mm).
+T7  Ayar
+    Titriyorsa: kp'yi düşür (ör. "kp 0.03") veya kd'yi düşür.
+    Geç kalıyorsa: kff'yi artır ("kff 0.0032"), kp'yi biraz artır.
+    İyi olunca: "kaydet".
+T8  Limit switch'ler takılınca: "home" (önce yavaşça bir uca gider, sonra 0'a döner).
+    Ters tarafı bulursa: "limswap".
+
+ESP #2 — SALLAYICI (Strata_M1_Sallayici.ino)
+--------------------------------------------
+Ek kablo: ESP #1'deki 12 V bölücünün ORTA (M) satırından → ESP #2 D35
+          (sol sıra yukarıdan 5.). Bağlamazsan koddaki VSENSE_BAGLI = false yap.
+T9  Pot en düşükte → butona bas → "CALISIYOR". Potu yavaşça aç → motor yavaşça hızlanır.
+    Butona tekrar bas → durur.
+T10 Çalışırken acil stop → "12V yok" ile durur; bırakınca KENDİLİĞİNDEN başlamaz.
+T11 Krank takılınca: önce 5 mm delik, pot düşük. ESP #1 "durum"daki f_taban gerçek frekanstır.
+    Motor kalkmıyorsa: "min 0.30".
